@@ -5,6 +5,8 @@ favorite_tags = [
 ]
 
 [komga]
+# Optional nonempty allowlist. Omit to search all visible Libraries.
+# library_ids = ["0123456789ABC"]
 url = "http://komga.home.arpa:80"
 api_key_file = "/etc/ktrs/api-key"
 timeout_seconds = 30

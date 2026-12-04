@@ -31,6 +31,7 @@ class Config:
     favorite_tags: tuple[str, ...]
     state_path: Path
     lock_path: Path
+    library_ids: tuple[str, ...] = ()
 
     def api_key(self) -> str:
         from_env = os.environ.get("KTRS_KOMGA_API_KEY")
@@ -95,6 +96,11 @@ def load_config(path: Path) -> Config:
         raise ConfigError("komga.timeout_seconds must be in (0, 300]")
     if isinstance(page_size, bool) or not isinstance(page_size, int) or not 1 <= page_size <= 500:
         raise ConfigError("komga.page_size must be in [1, 500]")
+    libraries = komga.get("library_ids")
+    if libraries is not None and (not isinstance(libraries, list) or not libraries
+            or any(not isinstance(item, str) or not re.fullmatch(r"[0-9A-Z]{13}", item) for item in libraries)
+            or len(set(libraries)) != len(libraries)):
+        raise ConfigError("komga.library_ids must be a nonempty array of unique Library IDs")
     tags = raw.get("favorite_tags", [])
     if not isinstance(tags, list) or any(not isinstance(item, str) for item in tags):
         raise ConfigError("favorite_tags must be an array of strings")
@@ -120,6 +126,7 @@ def load_config(path: Path) -> Config:
         favorite_tags=tuple(sorted(validated)),
         state_path=state_path,
         lock_path=lock_path,
+        library_ids=tuple(libraries or ()),
     )
 
 
@@ -139,6 +146,9 @@ def save_config(path: Path, config: Config) -> None:
         f"timeout_seconds = {config.timeout_seconds:g}",
         f"page_size = {config.page_size}",
     ]
+    if config.library_ids:
+        libraries = ", ".join(_quote(item) for item in config.library_ids)
+        lines.append(f"library_ids = [{libraries}]")
     if config.api_key_file is not None:
         lines.append(f"api_key_file = {_quote(str(config.api_key_file))}")
     lines.extend(

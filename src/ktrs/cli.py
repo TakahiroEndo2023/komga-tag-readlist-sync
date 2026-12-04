@@ -128,6 +128,7 @@ def main(argv: list[str] | None = None) -> int:
                 config.api_key(),
                 timeout=config.timeout_seconds,
                 page_size=config.page_size,
+                library_ids=config.library_ids,
             )
             results, failed = SyncEngine(client, store, dry_run=args.dry_run).run(state, tags)
             _print_results(results)

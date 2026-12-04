@@ -41,7 +41,8 @@ def urllib_transport(method: str, url: str, headers: dict[str, str], body: bytes
 
 
 class KomgaClient:
-    def __init__(self, base_url: str, api_key: str, *, timeout: float = 30, page_size: int = 100, transport: Transport = urllib_transport):
+    def __init__(self, base_url: str, api_key: str, *, timeout: float = 30, page_size: int = 100,
+                 library_ids: tuple[str, ...] = (), transport: Transport = urllib_transport):
         parsed = urlsplit(base_url)
         if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.port is None:
             raise ValueError("invalid Komga URL")
@@ -54,6 +55,7 @@ class KomgaClient:
         self.timeout = timeout
         self.page_size = page_size
         self.transport = transport
+        self.library_ids = frozenset(library_ids)
         self._origin = (parsed.scheme, parsed.hostname, parsed.port)
 
     def _request(self, method: str, path: str, *, payload: dict[str, Any] | None = None, expected: tuple[int, ...] = (200,)) -> Any:
@@ -109,7 +111,12 @@ class KomgaClient:
         return content, total, pages, last
 
     def search_book_ids_by_exact_tag(self, tag: str) -> list[str]:
-        payload = {"condition": {"tag": {"operator": "is", "value": tag}}}
+        condition: dict[str, Any] = {"tag": {"operator": "is", "value": tag}}
+        if self.library_ids:
+            libraries = [{"libraryId": {"operator": "is", "value": library_id}}
+                         for library_id in sorted(self.library_ids)]
+            condition = {"allOf": [condition, {"anyOf": libraries}]}
+        payload = {"condition": condition}
         books: dict[str, datetime] = {}
         page = 0
         expected_total: int | None = None
@@ -139,6 +146,9 @@ class KomgaClient:
                     raise ApiResponseError("Komga book tags are incomplete")
                 if tag not in tags:
                     raise ApiResponseError("Komga returned a book without the exact requested tag")
+                library_id = book.get("libraryId")
+                if self.library_ids and (not isinstance(library_id, str) or library_id not in self.library_ids):
+                    raise ApiResponseError("Komga returned a Book outside the allowed Libraries")
                 books[book_id] = created_at
             if last:
                 break

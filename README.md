@@ -273,3 +273,7 @@ Before any production write:
    libraries.
 
 No production Canary is part of Phase 2.
+
+### Library scope
+
+Set `komga.library_ids` to a nonempty list of Library IDs to restrict exact-tag Book searches. KTRS checks the Library ID in every result. Leaving the setting out keeps the existing unscoped behavior. Before tightening the scope on managed readlists, run `sync --dry-run` and review the membership changes.

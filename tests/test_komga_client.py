@@ -67,6 +67,25 @@ class KomgaClientTests(unittest.TestCase):
         self.assertEqual(self.client(transport).search_book_ids_by_exact_tag(tag), ["b1", "b2", "b3"])
         self.assertEqual(len(transport.calls), 2)
 
+    def test_library_scope_is_sent_and_checked(self) -> None:
+        tag = "character:a"
+
+        def handler(method, url, headers, body, timeout):
+            self.assertEqual(json.loads(body)["condition"], {"allOf": [
+                {"tag": {"operator": "is", "value": tag}},
+                {"anyOf": [{"libraryId": {"operator": "is", "value": "library-a"}}]},
+            ]})
+            return Response(200, json.dumps(page([item], 0, 1, 1)).encode(), url)
+
+        client = KomgaClient("http://komga.example:25600", "secret",
+                             library_ids=("library-a",), transport=handler)
+        item = book("b1", tag) | {"libraryId": "library-a"}
+        self.assertEqual(client.search_book_ids_by_exact_tag(tag), ["b1"])
+        for bad in (None, "library-b", []):
+            item["libraryId"] = bad
+            with self.subTest(library=bad), self.assertRaises(ApiResponseError):
+                client.search_book_ids_by_exact_tag(tag)
+
     def test_same_created_timestamp_uses_book_id_ascending(self) -> None:
         tag = "character:a"
 
