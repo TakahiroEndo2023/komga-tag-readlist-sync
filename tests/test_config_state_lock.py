@@ -72,6 +72,19 @@ class ConfigStateLockTests(unittest.TestCase):
         with self.assertRaises(ConfigError):
             load_config(self.config_path)
 
+    def test_library_scope_is_preserved_and_rejects_empty_or_ambiguous_values(self) -> None:
+        write_config(self.config_path)
+        original = self.config_path.read_text()
+        for value in ("[]", '["bad"]', '["0123456789ABC", "0123456789ABC"]'):
+            self.config_path.write_text(original.replace("[komga]", f"[komga]\nlibrary_ids = {value}"))
+            with self.subTest(value=value), self.assertRaises(ConfigError):
+                load_config(self.config_path)
+        self.config_path.write_text(original.replace("[komga]", '[komga]\nlibrary_ids = ["0123456789ABC"]'))
+        config, changed = with_added_tag(load_config(self.config_path), "work:a")
+        self.assertTrue(changed)
+        save_config(self.config_path, config)
+        self.assertEqual(load_config(self.config_path).library_ids, ("0123456789ABC",))
+
     def test_url_requires_explicit_port(self) -> None:
         write_config(self.config_path)
         self.config_path.write_text(self.config_path.read_text().replace(":25600", ""), encoding="utf-8")
