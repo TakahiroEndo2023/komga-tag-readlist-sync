@@ -156,6 +156,31 @@ An alternate config can be selected before the subcommand:
 ktrs --config /etc/ktrs/config.toml status
 ```
 
+### Exclude tags in selected Libraries
+
+Configure exclusions per registered favorite. For example, the following removes
+a Book from the `no-chara-tag` readlist when it has `reviewed` and belongs to the
+specified Library. Replace the sample ID with a Library ID already present in
+`komga.library_ids`.
+
+```toml
+[exclude_tags."no-chara-tag"]
+tags = ["reviewed"]
+library_ids = ["0123456789ABC"]
+```
+
+Matching is exact and case-sensitive. A Book is excluded if it has any configured
+exclusion tag and its Library is listed in the rule. Books in other Libraries
+and favorites without a rule use the existing inclusion criteria. A tag does
+not need to exist in Komga yet. Removing a favorite also removes its rule.
+
+KTRS validates the complete inclusion search before applying exclusions. A
+verified all-excluded result can empty an existing owned readlist. An empty
+inclusion search and creation of an empty readlist still fail safely.
+Run `ktrs sync --tag no-chara-tag --dry-run` to inspect the count before syncing.
+Removing the exclusion table and syncing recalculates membership from the
+current Book tags.
+
 ## CLI
 
 ```bash

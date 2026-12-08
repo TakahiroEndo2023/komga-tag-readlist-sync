@@ -15,3 +15,8 @@ page_size = 100
 [storage]
 state_file = "/var/lib/ktrs/state.json"
 lock_file = "/run/lock/ktrs.lock"
+
+# Optional per-favorite exclusions. IDs must also appear in komga.library_ids.
+# [exclude_tags."no-chara-tag"]
+# tags = ["reviewed"]
+# library_ids = ["0123456789ABC"]

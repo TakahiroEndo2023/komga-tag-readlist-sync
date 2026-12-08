@@ -130,7 +130,7 @@ def main(argv: list[str] | None = None) -> int:
                 page_size=config.page_size,
                 library_ids=config.library_ids,
             )
-            results, failed = SyncEngine(client, store, dry_run=args.dry_run).run(state, tags)
+            results, failed = SyncEngine(client, store, dry_run=args.dry_run, exclude_tags=config.exclude_tags).run(state, tags)
             _print_results(results)
             return 2 if failed else 0
     except KtrsError as exc:

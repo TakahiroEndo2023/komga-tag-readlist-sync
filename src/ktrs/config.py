@@ -3,11 +3,12 @@ from __future__ import annotations
 import os
 import re
 import tomllib
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .atomic import atomic_write_text, reject_symlink
 from .errors import ConfigError, StateError
+from .models import TagExclusion
 
 TAG_RE = re.compile(r"^(?:(?:chara|character|work):[^\s\x00-\x1f\x7f]+|no-chara-tag|no-work-tag)$")
 
@@ -32,6 +33,7 @@ class Config:
     state_path: Path
     lock_path: Path
     library_ids: tuple[str, ...] = ()
+    exclude_tags: dict[str, TagExclusion] = field(default_factory=dict)
 
     def api_key(self) -> str:
         from_env = os.environ.get("KTRS_KOMGA_API_KEY")
@@ -60,6 +62,32 @@ def validate_tag(tag: str) -> str:
 def _absolute(value: str | Path, *, relative_to: Path) -> Path:
     path = Path(value).expanduser()
     return path if path.is_absolute() else (relative_to / path).resolve()
+
+
+def _load_exclusions(
+    raw: object, favorite_tags: list[str], libraries: tuple[str, ...],
+) -> dict[str, TagExclusion]:
+    if not isinstance(raw, dict):
+        raise ConfigError("exclude_tags must be a TOML table")
+    rules = {}
+    for tag, rule in raw.items():
+        if tag not in favorite_tags:
+            raise ConfigError(f"exclude_tags key is not a registered favorite tag: {tag}")
+        if not isinstance(rule, dict) or set(rule) != {"tags", "library_ids"}:
+            raise ConfigError(f"exclude_tags.{tag} requires tags and library_ids")
+        tags = rule["tags"]
+        if (not isinstance(tags, list) or not tags
+                or any(not isinstance(item, str) or not item.strip() or item != item.strip()
+                       or re.search(r"[\x00-\x1f\x7f]", item) for item in tags)
+                or len(set(tags)) != len(tags)):
+            raise ConfigError(f"exclude_tags.{tag}.tags must contain unique nonblank tags")
+        ids = rule["library_ids"]
+        if (not isinstance(ids, list) or not ids
+                or any(not isinstance(item, str) or item not in libraries for item in ids)
+                or len(set(ids)) != len(ids)):
+            raise ConfigError(f"exclude_tags.{tag}.library_ids must be a nonempty subset of komga.library_ids")
+        rules[tag] = TagExclusion(frozenset(tags), frozenset(ids))
+    return rules
 
 
 def load_config(path: Path) -> Config:
@@ -127,6 +155,7 @@ def load_config(path: Path) -> Config:
         state_path=state_path,
         lock_path=lock_path,
         library_ids=tuple(libraries or ()),
+        exclude_tags=_load_exclusions(raw.get("exclude_tags", {}), validated, tuple(libraries or ())),
     )
 
 
@@ -160,6 +189,15 @@ def save_config(path: Path, config: Config) -> None:
             "",
         ]
     )
+    for tag, rule in sorted(config.exclude_tags.items()):
+        tags = ", ".join(_quote(item) for item in sorted(rule.tags))
+        libraries = ", ".join(_quote(item) for item in sorted(rule.library_ids))
+        lines.extend([
+            f"[exclude_tags.{_quote(tag)}]",
+            f"tags = [{tags}]",
+            f"library_ids = [{libraries}]",
+            "",
+        ])
     try:
         atomic_write_text(path, "\n".join(lines))
     except StateError as exc:
@@ -177,4 +215,8 @@ def with_removed_tag(config: Config, tag: str) -> tuple[Config, bool]:
     tag = validate_tag(tag)
     if tag not in config.favorite_tags:
         return config, False
-    return replace(config, favorite_tags=tuple(value for value in config.favorite_tags if value != tag)), True
+    return replace(
+        config,
+        favorite_tags=tuple(value for value in config.favorite_tags if value != tag),
+        exclude_tags={key: rule for key, rule in config.exclude_tags.items() if key != tag},
+    ), True

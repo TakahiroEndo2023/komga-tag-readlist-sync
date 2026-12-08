@@ -7,7 +7,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from ktrs.errors import ApiNotFoundError, ApiTransportError
+from ktrs.errors import ApiNotFoundError, ApiTransportError, SafetyError
+from ktrs.models import TagExclusion
 from ktrs.state import StateStore, empty_state
 from ktrs.ownership import OWNERSHIP_MODE, format_summary, ownership_proof
 from ktrs.sync import SyncEngine, readlist_name
@@ -114,6 +115,29 @@ class SyncTests(unittest.TestCase):
             "lastModifiedDate": "2026-10-24T04:00:00Z",
         }
         return record
+
+    def test_scoped_exclusion_can_empty_and_restore_existing_managed_list(self):
+        record = self.manage(ids=["b1"])
+        rule = TagExclusion(frozenset({"reviewed"}), frozenset({"target"}))
+        desired = []
+
+        def search(tag, *, exclusion):
+            self.assertEqual((tag, exclusion), (self.tag, rule))
+            return desired.copy()
+
+        self.client.search_book_ids_by_exact_tag = search
+        with self.assertRaises(SafetyError):
+            SyncEngine(self.client, self.store, exclude_tags={self.tag: rule}).sync_tag(empty_state(), self.tag)
+        dry_run = SyncEngine(self.client, self.store, exclude_tags={self.tag: rule}, dry_run=True)
+        self.assertEqual(dry_run.sync_tag(self.state, self.tag).removed_count, 1)
+        self.assertEqual(self.client.mutations, [])
+        engine = SyncEngine(self.client, self.store, exclude_tags={self.tag: rule}, clock=lambda: FIXED_NOW)
+        self.assertEqual(engine.sync_tag(self.state, self.tag).removed_count, 1)
+        self.assertEqual(self.client.get_readlist(record["readlist_id"])["bookIds"], [])
+        self.assertEqual(engine.sync_tag(self.state, self.tag).result, "unchanged")
+        desired.append("b1")
+        self.assertEqual(engine.sync_tag(self.state, self.tag).added_count, 1)
+        self.assertEqual(self.client.get_readlist(record["readlist_id"])["bookIds"], ["b1"])
 
     def test_initial_create_then_idempotent_unchanged(self):
         self.client.books_by_tag[self.tag] = ["b2", "b1", "b2"]

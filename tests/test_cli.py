@@ -10,6 +10,7 @@ from unittest import mock
 
 from ktrs.cli import main
 from ktrs.errors import ApiTransportError
+from ktrs.models import TagExclusion
 
 
 class CliTests(unittest.TestCase):
@@ -99,6 +100,31 @@ lock_file = {json.dumps(str(self.root / "ktrs.lock"))}
         self.assertEqual((code, err), (0, ""))
         self.assertIn("unchanged", out)
         client_type.assert_not_called()
+
+    @mock.patch("ktrs.cli.KomgaClient")
+    def test_dry_run_passes_rule_only_to_its_favorite(self, client_type):
+        config = self.config.read_text().replace(
+            'favorite_tags = ["work:z"]', 'favorite_tags = ["no-chara-tag", "work:z"]',
+        ).replace("[komga]", '[komga]\nlibrary_ids = ["0123456789ABC"]')
+        self.config.write_text(config + """
+[exclude_tags."no-chara-tag"]
+tags = ["reviewed"]
+library_ids = ["0123456789ABC"]
+""")
+        client = client_type.return_value
+        client.search_book_ids_by_exact_tag.return_value = ["b1"]
+        client.list_readlists.return_value = []
+        code, out, err = self.invoke("sync", "--dry-run")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out.count("result: created (dry-run)"), 2)
+        rule = TagExclusion(frozenset({"reviewed"}), frozenset({"0123456789ABC"}))
+        self.assertEqual(client.search_book_ids_by_exact_tag.call_args_list, [
+            mock.call("no-chara-tag", exclusion=rule),
+            mock.call("work:z"),
+        ])
+        client.create_readlist.assert_not_called()
+        client.update_readlist.assert_not_called()
+        self.assertFalse((self.root / "state.json").exists())
 
     def test_status_without_state(self):
         code, out, _ = self.invoke("status")
