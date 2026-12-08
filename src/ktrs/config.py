@@ -5,6 +5,7 @@ import re
 import tomllib
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Literal, Sequence
 
 from .atomic import atomic_write_text, reject_symlink
 from .errors import ConfigError, StateError
@@ -64,6 +65,18 @@ def _absolute(value: str | Path, *, relative_to: Path) -> Path:
     return path if path.is_absolute() else (relative_to / path).resolve()
 
 
+def _validate_exclusion_values(
+    favorite: str, tags: Sequence[str], ids: Sequence[str], libraries: tuple[str, ...],
+) -> None:
+    if (any(not isinstance(item, str) or not item.strip() or item != item.strip()
+            or re.search(r"[\x00-\x1f\x7f]", item) for item in tags)
+            or len(set(tags)) != len(tags)):
+        raise ConfigError(f"exclude_tags.{favorite}.tags must contain unique nonblank tags")
+    if (any(not isinstance(item, str) or item not in libraries for item in ids)
+            or len(set(ids)) != len(ids)):
+        raise ConfigError(f"exclude_tags.{favorite}.library_ids must be a subset of komga.library_ids with unique IDs")
+
+
 def _load_exclusions(
     raw: object, favorite_tags: list[str], libraries: tuple[str, ...],
 ) -> dict[str, TagExclusion]:
@@ -76,16 +89,12 @@ def _load_exclusions(
         if not isinstance(rule, dict) or set(rule) != {"tags", "library_ids"}:
             raise ConfigError(f"exclude_tags.{tag} requires tags and library_ids")
         tags = rule["tags"]
-        if (not isinstance(tags, list) or not tags
-                or any(not isinstance(item, str) or not item.strip() or item != item.strip()
-                       or re.search(r"[\x00-\x1f\x7f]", item) for item in tags)
-                or len(set(tags)) != len(tags)):
-            raise ConfigError(f"exclude_tags.{tag}.tags must contain unique nonblank tags")
+        if not isinstance(tags, list) or not tags:
+            raise ConfigError(f"exclude_tags.{tag}.tags must be a nonempty array")
         ids = rule["library_ids"]
-        if (not isinstance(ids, list) or not ids
-                or any(not isinstance(item, str) or item not in libraries for item in ids)
-                or len(set(ids)) != len(ids)):
-            raise ConfigError(f"exclude_tags.{tag}.library_ids must be a nonempty subset of komga.library_ids")
+        if not isinstance(ids, list) or not ids:
+            raise ConfigError(f"exclude_tags.{tag}.library_ids must be a nonempty array")
+        _validate_exclusion_values(tag, tags, ids, libraries)
         rules[tag] = TagExclusion(frozenset(tags), frozenset(ids))
     return rules
 
@@ -220,3 +229,36 @@ def with_removed_tag(config: Config, tag: str) -> tuple[Config, bool]:
         favorite_tags=tuple(value for value in config.favorite_tags if value != tag),
         exclude_tags={key: rule for key, rule in config.exclude_tags.items() if key != tag},
     ), True
+
+
+def with_updated_exclusion(
+    config: Config, favorite: str, action: Literal["add", "remove", "clear"],
+    tags: Sequence[str], library_ids: Sequence[str],
+) -> Config:
+    favorite = validate_tag(favorite)
+    if favorite not in config.favorite_tags:
+        raise ConfigError(f"tag is not registered: {favorite}")
+    rules = dict(config.exclude_tags)
+    if action == "clear":
+        rules.pop(favorite, None)
+        return replace(config, exclude_tags=rules)
+
+    if not tags and not library_ids:
+        raise ConfigError("specify at least one --exclude-tag or --library-id")
+    _validate_exclusion_values(favorite, tags, library_ids, config.library_ids)
+    current = rules.get(favorite)
+    if action == "remove" and current is None:
+        return config
+
+    current_tags = current.tags if current else frozenset()
+    current_ids = current.library_ids if current else frozenset()
+    if action == "add":
+        updated = TagExclusion(current_tags.union(tags), current_ids.union(library_ids))
+    else:
+        updated = TagExclusion(current_tags.difference(tags), current_ids.difference(library_ids))
+    if not updated.tags or not updated.library_ids:
+        if current is None:
+            raise ConfigError("a new exclusion requires both --exclude-tag and --library-id")
+        raise ConfigError("an exclusion requires at least one tag and one Library ID; use exclusion clear to remove it")
+    rules[favorite] = updated
+    return replace(config, exclude_tags=rules)

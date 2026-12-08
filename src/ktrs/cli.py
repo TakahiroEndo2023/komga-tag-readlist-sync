@@ -6,7 +6,15 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .config import default_config_path, load_config, save_config, validate_tag, with_added_tag, with_removed_tag
+from .config import (
+    default_config_path,
+    load_config,
+    save_config,
+    validate_tag,
+    with_added_tag,
+    with_removed_tag,
+    with_updated_exclusion,
+)
 from .errors import KtrsError
 from .komga import KomgaClient
 from .locking import ProcessLock
@@ -42,6 +50,18 @@ def build_parser() -> argparse.ArgumentParser:
         child.add_argument("tag")
     sub.add_parser("list", help="list favorite tags")
     sub.add_parser("status", help="show local synchronization status")
+    exclusion = sub.add_parser("exclusion", help="manage favorite-tag exclusions")
+    actions = exclusion.add_subparsers(dest="exclusion_action", required=True)
+    listing = actions.add_parser("list", help="show exclusion tags and Library IDs")
+    listing.add_argument("favorite", nargs="?", help="show one registered favorite")
+    for action in ("add", "remove", "clear"):
+        editor = actions.add_parser(action, help=f"{action} exclusion settings for a favorite")
+        editor.add_argument("favorite", help="registered favorite tag")
+        if action == "clear":
+            editor.set_defaults(exclude_tag=(), library_id=())
+        else:
+            editor.add_argument("--exclude-tag", action="append", default=[], help="exact exclusion tag (repeatable)")
+            editor.add_argument("--library-id", action="append", default=[], help="allowed Library ID (repeatable)")
     sync = sub.add_parser("sync", help="synchronize managed readlists")
     sync.add_argument("--tag", help="synchronize one registered favorite tag")
     sync.add_argument("--dry-run", action="store_true", help="calculate changes without Komga mutation requests")
@@ -77,6 +97,26 @@ def _status(config) -> None:
             print(f"{tag}: never")
 
 
+def _list_exclusions(config, favorite: str | None) -> None:
+    if favorite is not None:
+        favorite = validate_tag(favorite)
+        if favorite not in config.favorite_tags:
+            raise KtrsError(f"tag is not registered: {favorite}")
+        if favorite not in config.exclude_tags:
+            print(f"{favorite}: no exclusions")
+            return
+    elif not config.exclude_tags:
+        print("no exclusions")
+        return
+    for tag, rule in sorted(config.exclude_tags.items()):
+        if favorite is None or tag == favorite:
+            print(f"{tag}:")
+            for excluded in sorted(rule.tags):
+                print(f"  exclude-tag: {excluded}")
+            for library_id in sorted(rule.library_ids):
+                print(f"  library-id: {library_id}")
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
@@ -88,7 +128,22 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "status":
             _status(config)
             return 0
-        with ProcessLock(config.lock_path):
+        if args.command == "exclusion" and args.exclusion_action == "list":
+            _list_exclusions(config, args.favorite)
+            return 0
+        lock_path = config.lock_path
+        with ProcessLock(lock_path):
+            config = load_config(args.config)
+            if config.lock_path != lock_path:
+                raise KtrsError("config lock path changed while acquiring the lock")
+            if args.command == "exclusion":
+                updated = with_updated_exclusion(
+                    config, args.favorite, args.exclusion_action, args.exclude_tag, args.library_id,
+                )
+                if updated != config:
+                    save_config(args.config, updated)
+                print(f"{'updated' if updated != config else 'unchanged'}: {args.favorite}")
+                return 0
             if args.command == "add":
                 updated, changed = with_added_tag(config, args.tag)
                 if changed:
