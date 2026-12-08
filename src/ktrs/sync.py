@@ -86,8 +86,8 @@ class SyncEngine:
                 raise SafetyError("exact tag search succeeded with 0 Books; empty create/update requires human confirmation")
         else:
             desired = self.client.search_book_ids_by_exact_tag(tag, exclusion=exclusion)
-            if not desired and (record is None or record["status"] != "managed"):
-                raise SafetyError("all Books were excluded; an empty readlist requires established ownership")
+            if not desired:
+                raise SafetyError("all Books were excluded; Komga does not allow empty readlist updates or creation")
         if record is None:
             name = readlist_name(tag)
             collisions = [item for item in self.client.list_readlists() if item["name"] == name]

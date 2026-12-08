@@ -116,7 +116,7 @@ class SyncTests(unittest.TestCase):
         }
         return record
 
-    def test_scoped_exclusion_can_empty_and_restore_existing_managed_list(self):
+    def test_scoped_exclusion_stops_before_sending_empty_membership(self):
         record = self.manage(ids=["b1"])
         rule = TagExclusion(frozenset({"reviewed"}), frozenset({"target"}))
         desired = []
@@ -126,18 +126,17 @@ class SyncTests(unittest.TestCase):
             return desired.copy()
 
         self.client.search_book_ids_by_exact_tag = search
-        with self.assertRaises(SafetyError):
-            SyncEngine(self.client, self.store, exclude_tags={self.tag: rule}).sync_tag(empty_state(), self.tag)
-        dry_run = SyncEngine(self.client, self.store, exclude_tags={self.tag: rule}, dry_run=True)
-        self.assertEqual(dry_run.sync_tag(self.state, self.tag).removed_count, 1)
+        for state in (empty_state(), self.state):
+            for dry_run in (True, False):
+                engine = SyncEngine(self.client, self.store, exclude_tags={self.tag: rule}, dry_run=dry_run)
+                with self.subTest(state=state, dry_run=dry_run), self.assertRaisesRegex(SafetyError, "all Books were excluded"):
+                    engine.sync_tag(state, self.tag)
         self.assertEqual(self.client.mutations, [])
-        engine = SyncEngine(self.client, self.store, exclude_tags={self.tag: rule}, clock=lambda: FIXED_NOW)
-        self.assertEqual(engine.sync_tag(self.state, self.tag).removed_count, 1)
-        self.assertEqual(self.client.get_readlist(record["readlist_id"])["bookIds"], [])
-        self.assertEqual(engine.sync_tag(self.state, self.tag).result, "unchanged")
-        desired.append("b1")
-        self.assertEqual(engine.sync_tag(self.state, self.tag).added_count, 1)
         self.assertEqual(self.client.get_readlist(record["readlist_id"])["bookIds"], ["b1"])
+        desired.extend(["b1", "b2"])
+        engine = SyncEngine(self.client, self.store, exclude_tags={self.tag: rule}, clock=lambda: FIXED_NOW)
+        self.assertEqual(engine.sync_tag(self.state, self.tag).added_count, 1)
+        self.assertEqual(self.client.get_readlist(record["readlist_id"])["bookIds"], ["b1", "b2"])
 
     def test_initial_create_then_idempotent_unchanged(self):
         self.client.books_by_tag[self.tag] = ["b2", "b1", "b2"]

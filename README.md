@@ -174,9 +174,11 @@ exclusion tag and its Library is listed in the rule. Books in other Libraries
 and favorites without a rule use the existing inclusion criteria. A tag does
 not need to exist in Komga yet. Removing a favorite also removes its rule.
 
-KTRS validates the complete inclusion search before applying exclusions. A
-verified all-excluded result can empty an existing owned readlist. An empty
-inclusion search and creation of an empty readlist still fail safely.
+KTRS validates the complete inclusion search before applying exclusions.
+If the inclusion search is empty or exclusions remove every candidate, KTRS
+reports a safety failure before sending a readlist update or create request.
+Komga 1.30.2 rejects empty membership in both operations. Once the desired
+membership is nonempty, sync can update the same managed readlist.
 Run `ktrs sync --tag no-chara-tag --dry-run` to inspect the count before syncing.
 Removing the exclusion table and syncing recalculates membership from the
 current Book tags.
