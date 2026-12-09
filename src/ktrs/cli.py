@@ -18,6 +18,7 @@ from .config import (
 from .errors import KtrsError
 from .komga import KomgaClient
 from .locking import ProcessLock
+from .mark_tag import mark_tag, validate_mark_values
 from .state import StateStore
 from .sync import SyncEngine
 
@@ -62,6 +63,15 @@ def build_parser() -> argparse.ArgumentParser:
         else:
             editor.add_argument("--exclude-tag", action="append", default=[], help="exact exclusion tag (repeatable)")
             editor.add_argument("--library-id", action="append", default=[], help="allowed Library ID (repeatable)")
+    mark = sub.add_parser("mark-tag", help="add a Book tag in explicitly named Libraries")
+    mark.add_argument("tag", help="exact tag to add")
+    mark.add_argument("--library", action="append", required=True, help="exact Library name (repeatable)")
+    scope = mark.add_mutually_exclusive_group(required=True)
+    scope.add_argument("--filter-tag", help="require an exact existing Book tag")
+    scope.add_argument("--all", action="store_true", help="select all non-deleted Books in these Libraries")
+    mode = mark.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="show planned changes (default)")
+    mode.add_argument("--apply", action="store_true", help="apply and confirm that other writers are excluded")
     sync = sub.add_parser("sync", help="synchronize managed readlists")
     sync.add_argument("--tag", help="synchronize one registered favorite tag")
     sync.add_argument("--dry-run", action="store_true", help="calculate changes without Komga mutation requests")
@@ -136,6 +146,14 @@ def main(argv: list[str] | None = None) -> int:
             config = load_config(args.config)
             if config.lock_path != lock_path:
                 raise KtrsError("config lock path changed while acquiring the lock")
+            if args.command == "mark-tag":
+                validate_mark_values(args.tag, args.filter_tag, args.library)
+                client = KomgaClient(
+                    config.komga_url, config.api_key(),
+                    timeout=config.timeout_seconds, page_size=config.page_size,
+                )
+                return mark_tag(client, args.tag, args.library, args.filter_tag,
+                                apply=args.apply, audit_directory=config.state_path.parent / "mark-tag-audit")
             if args.command == "exclusion":
                 updated = with_updated_exclusion(
                     config, args.favorite, args.exclusion_action, args.exclude_tag, args.library_id,
@@ -188,6 +206,11 @@ def main(argv: list[str] | None = None) -> int:
             results, failed = SyncEngine(client, store, dry_run=args.dry_run, exclude_tags=config.exclude_tags).run(state, tags)
             _print_results(results)
             return 2 if failed else 0
+    except KeyboardInterrupt:
+        if args.command != "mark-tag":
+            raise
+        print("ktrs: mark-tag interrupted; consult the audit log before rerunning", file=sys.stderr)
+        return 130
     except KtrsError as exc:
         print(f"ktrs: error: {exc}", file=sys.stderr)
         return 2
