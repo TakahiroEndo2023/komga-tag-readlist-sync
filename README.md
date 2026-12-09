@@ -238,6 +238,57 @@ actions retain the corresponding result and add `(dry-run)`.
 
 Expected command or safety failures return exit status 2. Success returns 0.
 
+## Add a tag to Books in selected Libraries
+
+Use the existing operator `ktrs` command. Library names and Book tags are
+matched exactly, including case. Repeat `--library` to include multiple
+Libraries. Specify either `--filter-tag` or `--all` explicitly. `--all` selects
+all non-deleted Books in the named Libraries. Without `--apply`, the command
+shows the plan with counts by Library and leaves Book metadata alone.
+
+```bash
+ktrs mark-tag reviewed --library '10_TSM2330' --filter-tag no-chara-tag --dry-run
+ktrs mark-tag reviewed --library '10_TSM2330' --filter-tag no-chara-tag --apply
+ktrs mark-tag reviewed --library '10_AIJOE' --library '10_Machina AI' --filter-tag no-chara-tag --dry-run
+```
+
+Passing `--apply` confirms that other writers are excluded. Arrange an
+exclusive write window for the selected
+Books and keep it in effect until the command exits. Pause all MI and KAT jobs
+that can update those Books and exclude concurrent WebUI edits, Komga metadata
+refreshes, and other API writers. The KTRS lock coordinates KTRS commands.
+Komga 1.30.2 replaces the tag array and provides no compare-and-swap operation
+for Book metadata. Pre-write checks and read-back verification cannot prevent
+an external write between the final GET and PATCH. If other writers cannot be
+excluded, use dry-run only. KTRS does not stop services or block outside writers.
+
+Apply validates the entire search before writing. It skips Books that already
+have the tag, rechecks target identity and metadata before an update, sends
+only the Book tag array, then verifies the complete tag set and the other Book
+metadata. An unexpected response or conflict stops the run at that Book. Run
+`ktrs sync` separately to update Reading Lists.
+
+### Audit, retry and rollback
+
+Apply writes a private JSON Lines audit under `mark-tag-audit` next to the
+configured state file, and prints its path. Each change records its Book ID,
+Library ID, prior tags and expected tags before the PATCH. The log records the
+observed tags and a `verified` entry after successful verification. The
+service account owns the log. Use the existing administrative access to
+inspect it without changing its permissions.
+
+After interruption, inspect any `intent` without a matching `verified` entry
+against the live Book before retrying. KTRS skips tags already present on a
+rerun, including a PATCH that succeeded before the command lost its response.
+The original run's audit is still needed to attribute that change.
+
+To undo a run, use an exclusive write window and inspect its verified entries
+against live Book metadata. Check the server, Book ID, Library ID, and exact
+post-update tag set before changing a Book. For a matching entry, remove only
+the added tag using the per-Book metadata API and verify by GET that the prior
+tag set and other metadata are preserved. Stop for review if metadata diverged
+or the original write was unverified. There is no bulk tag-removal command.
+
 ## Atomic local storage
 
 Configuration and state updates use a private same-directory temporary file,

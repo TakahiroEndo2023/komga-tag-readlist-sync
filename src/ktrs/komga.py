@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import socket
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -14,6 +15,10 @@ from .models import TagExclusion
 
 MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 MAX_PAGES = 10_000
+
+
+def _valid_entity_id(value: Any) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[0-9A-Z]{13}", value) is not None
 
 
 @dataclass(frozen=True)
@@ -167,6 +172,85 @@ class KomgaClient:
             raise SafetyError("exact tag search succeeded with 0 Books; empty create/update requires human confirmation")
         by_id = sorted((book_id, created_at) for book_id, created_at in books.items() if book_id not in excluded)
         return [book_id for book_id, _ in sorted(by_id, key=lambda item: item[1], reverse=True)]
+
+    def resolve_library_ids(self, names: list[str]) -> dict[str, str]:
+        if not names or len(set(names)) != len(names):
+            raise SafetyError("specify at least one distinct Library name")
+        values = self._request("GET", "/api/v1/libraries")
+        if not isinstance(values, list):
+            raise ApiResponseError("invalid Library list")
+        ids = set()
+        matches: dict[str, list[str]] = {name: [] for name in names}
+        for item in values:
+            if (not isinstance(item, dict) or not isinstance(item.get("name"), str)
+                    or not _valid_entity_id(item.get("id")) or item["id"] in ids):
+                raise ApiResponseError("invalid or duplicate Library identity")
+            ids.add(item["id"])
+            if item["name"] in matches:
+                matches[item["name"]].append(item["id"])
+        for name, found in matches.items():
+            if len(found) != 1:
+                raise SafetyError(f"Library name does not identify exactly one Library: {name}")
+        return {name: found[0] for name, found in matches.items()}
+
+    def search_books_for_mark(self, library_ids: set[str], tag: str | None) -> list[dict]:
+        if not library_ids or not all(_valid_entity_id(value) for value in library_ids):
+            raise SafetyError("Book marking requires valid explicit Library IDs")
+        conditions = [
+            {"anyOf": [{"libraryId": {"operator": "is", "value": value}}
+                       for value in sorted(library_ids)]},
+            {"deleted": {"operator": "isFalse"}},
+        ]
+        if tag is not None:
+            conditions.append({"tag": {"operator": "is", "value": tag}})
+        books = {}
+        page = 0
+        total = pages = None
+        while True:
+            query = urlencode({"page": page, "size": self.page_size, "sort": "id,asc"})
+            value = self._request("POST", f"/api/v1/books/list?{query}",
+                                  payload={"condition": {"allOf": conditions}})
+            items, total, pages, last = self._validate_page(value, page, total, pages)
+            for item in items:
+                self._validate_mark_book(item, library_ids, tag)
+                if item["id"] in books:
+                    raise ApiResponseError("duplicate Book ID in mark-tag search")
+                books[item["id"]] = item
+            if last:
+                break
+            page += 1
+        if len(books) != total:
+            raise ApiResponseError("incomplete mark-tag search")
+        return list(books.values())
+
+    @staticmethod
+    def _validate_mark_book(value: Any, libraries: set[str], tag: str | None) -> None:
+        if (not isinstance(value, dict) or not _valid_entity_id(value.get("id"))
+                or not isinstance(value.get("libraryId"), str) or value["libraryId"] not in libraries
+                or value.get("deleted") is not False):
+            raise ApiResponseError("invalid or out-of-scope Book identity")
+        metadata = value.get("metadata")
+        tags = metadata.get("tags") if isinstance(metadata, dict) else None
+        if (not isinstance(tags, list) or any(not isinstance(item, str) for item in tags)
+                or len(tags) != len(set(tags)) or not isinstance(metadata.get("tagsLock"), bool)):
+            raise ApiResponseError("invalid Book tag metadata")
+        if tag is not None and tag not in tags:
+            raise SafetyError("Book does not have the exact filter tag")
+
+    def get_mark_book(self, book_id: str, library_id: str, tag: str | None) -> dict:
+        if not _valid_entity_id(book_id):
+            raise SafetyError("invalid Book ID")
+        value = self._request("GET", f"/api/v1/books/{book_id}")
+        self._validate_mark_book(value, {library_id}, tag)
+        if value["id"] != book_id:
+            raise ApiResponseError("Book ID mismatch")
+        return value
+
+    def patch_book_tags(self, book_id: str, tags: list[str]) -> None:
+        if not _valid_entity_id(book_id):
+            raise SafetyError("invalid Book ID")
+        self._request("PATCH", f"/api/v1/books/{book_id}/metadata",
+                      payload={"tags": tags}, expected=(204,))
 
     def list_book_tags(self) -> list[str]:
         tags: set[str] = set()
