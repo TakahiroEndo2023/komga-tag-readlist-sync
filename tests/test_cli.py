@@ -9,7 +9,10 @@ from pathlib import Path
 from unittest import mock
 
 from ktrs.cli import main
+from ktrs.config import load_config
 from ktrs.errors import ApiTransportError
+from ktrs.locking import ProcessLock
+from ktrs.models import TagExclusion
 
 
 class CliTests(unittest.TestCase):
@@ -99,6 +102,111 @@ lock_file = {json.dumps(str(self.root / "ktrs.lock"))}
         self.assertEqual((code, err), (0, ""))
         self.assertIn("unchanged", out)
         client_type.assert_not_called()
+
+    @mock.patch("ktrs.cli.KomgaClient")
+    def test_dry_run_passes_rule_only_to_its_favorite(self, client_type):
+        config = self.config.read_text().replace(
+            'favorite_tags = ["work:z"]', 'favorite_tags = ["no-chara-tag", "work:z"]',
+        ).replace("[komga]", '[komga]\nlibrary_ids = ["0123456789ABC"]')
+        self.config.write_text(config + """
+[exclude_tags."no-chara-tag"]
+tags = ["reviewed"]
+library_ids = ["0123456789ABC"]
+""")
+        client = client_type.return_value
+        client.search_book_ids_by_exact_tag.return_value = ["b1"]
+        client.list_readlists.return_value = []
+        code, out, err = self.invoke("sync", "--dry-run")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out.count("result: created (dry-run)"), 2)
+        rule = TagExclusion(frozenset({"reviewed"}), frozenset({"0123456789ABC"}))
+        self.assertEqual(client.search_book_ids_by_exact_tag.call_args_list, [
+            mock.call("no-chara-tag", exclusion=rule),
+            mock.call("work:z"),
+        ])
+        client.create_readlist.assert_not_called()
+        client.update_readlist.assert_not_called()
+        self.assertFalse((self.root / "state.json").exists())
+
+    def configure_exclusion_libraries(self):
+        self.config.write_text(self.config.read_text().replace(
+            "[komga]", '[komga]\nlibrary_ids = ["0123456789ABC", "0123456789ABD"]',
+        ))
+
+    @mock.patch("ktrs.cli.KomgaClient")
+    def test_exclusion_cli_registers_edits_lists_and_clears_without_network(self, client_type):
+        self.configure_exclusion_libraries()
+        add = ("exclusion", "add", "work:z")
+        remove = ("exclusion", "remove", "work:z")
+        tag = ("--exclude-tag", "reviewed")
+        library = ("--library-id", "0123456789ABC")
+        self.assertEqual(self.invoke("exclusion", "list"), (0, "no exclusions\n", ""))
+        self.assertEqual(self.invoke(*add, *tag, *library), (0, "updated: work:z\n", ""))
+        self.assertEqual(self.invoke(*add, *tag, *library), (0, "unchanged: work:z\n", ""))
+        self.assertEqual(self.invoke(*add, "--exclude-tag", "done")[0], 0)
+        self.assertEqual(self.invoke(*add, "--library-id", "0123456789ABD")[0], 0)
+        self.assertEqual(self.invoke("exclusion", "list", "work:z"), (
+            0, "work:z:\n  exclude-tag: done\n  exclude-tag: reviewed\n"
+               "  library-id: 0123456789ABC\n  library-id: 0123456789ABD\n", "",
+        ))
+        self.assertEqual(self.invoke(*remove, "--exclude-tag", "done")[0], 0)
+        self.assertEqual(self.invoke(*remove, "--library-id", "0123456789ABD")[0], 0)
+        self.assertEqual(self.invoke(*remove, "--exclude-tag", "done"), (0, "unchanged: work:z\n", ""))
+        before = self.config.read_bytes()
+        for options in (tag, library):
+            code, _, err = self.invoke(*remove, *options)
+            self.assertEqual(code, 2)
+            self.assertIn("exclusion clear", err)
+            self.assertEqual(self.config.read_bytes(), before)
+        self.assertEqual(self.invoke("exclusion", "clear", "work:z"), (0, "updated: work:z\n", ""))
+        self.assertEqual(self.invoke("exclusion", "clear", "work:z"), (0, "unchanged: work:z\n", ""))
+        self.assertEqual(self.invoke("exclusion", "list", "work:z"), (0, "work:z: no exclusions\n", ""))
+        self.assertFalse((self.root / "state.json").exists())
+        client_type.assert_not_called()
+
+    def test_exclusion_cli_rejects_invalid_or_partial_registration(self):
+        self.configure_exclusion_libraries()
+        before = self.config.read_bytes()
+        for favorite, options in (
+            ("work:z", ()),
+            ("work:z", ("--exclude-tag", "reviewed")),
+            ("work:z", ("--exclude-tag", "reviewed", "--library-id", "0123456789ABE")),
+            ("work:z", ("--exclude-tag", " ", "--library-id", "0123456789ABC")),
+            ("work:a", ("--exclude-tag", "reviewed", "--library-id", "0123456789ABC")),
+        ):
+            with self.subTest(favorite=favorite, options=options):
+                self.assertEqual(self.invoke("exclusion", "add", favorite, *options)[0], 2)
+                self.assertEqual(self.config.read_bytes(), before)
+
+    def test_exclusion_mutation_honors_lock(self):
+        self.configure_exclusion_libraries()
+        before = self.config.read_bytes()
+        with ProcessLock(load_config(self.config).lock_path):
+            code, _, err = self.invoke(
+                "exclusion", "add", "work:z", "--exclude-tag", "reviewed", "--library-id", "0123456789ABC",
+            )
+        self.assertEqual(code, 2)
+        self.assertIn("another KTRS process holds", err)
+        self.assertEqual(self.config.read_bytes(), before)
+
+    def test_locked_command_uses_config_saved_after_initial_read(self):
+        self.configure_exclusion_libraries()
+        config = self.config
+        real_lock = ProcessLock
+
+        class ChangedConfigLock(real_lock):
+            def __enter__(self):
+                config.write_text(config.read_text().replace(
+                    'favorite_tags = ["work:z"]', 'favorite_tags = ["work:z", "work:added"]',
+                ))
+                return super().__enter__()
+
+        with mock.patch("ktrs.cli.ProcessLock", ChangedConfigLock):
+            code, _, _ = self.invoke(
+                "exclusion", "add", "work:z", "--exclude-tag", "reviewed", "--library-id", "0123456789ABC",
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(load_config(self.config).favorite_tags, ("work:added", "work:z"))
 
     def test_status_without_state(self):
         code, out, _ = self.invoke("status")

@@ -72,6 +72,61 @@ class ConfigStateLockTests(unittest.TestCase):
         with self.assertRaises(ConfigError):
             load_config(self.config_path)
 
+    def test_library_scope_is_preserved_and_rejects_empty_or_ambiguous_values(self) -> None:
+        write_config(self.config_path)
+        original = self.config_path.read_text()
+        for value in ("[]", '["bad"]', '["0123456789ABC", "0123456789ABC"]'):
+            self.config_path.write_text(original.replace("[komga]", f"[komga]\nlibrary_ids = {value}"))
+            with self.subTest(value=value), self.assertRaises(ConfigError):
+                load_config(self.config_path)
+        self.config_path.write_text(original.replace("[komga]", '[komga]\nlibrary_ids = ["0123456789ABC"]'))
+        config, changed = with_added_tag(load_config(self.config_path), "work:a")
+        self.assertTrue(changed)
+        save_config(self.config_path, config)
+        self.assertEqual(load_config(self.config_path).library_ids, ("0123456789ABC",))
+
+    def test_scoped_exclusion_roundtrip_and_remove(self) -> None:
+        write_config(self.config_path, ["no-chara-tag", "no-work-tag"])
+        original = self.config_path.read_text().replace(
+            "[komga]", '[komga]\nlibrary_ids = ["0123456789ABC", "0123456789ABD"]',
+        )
+        self.config_path.write_text(original + """
+[exclude_tags."no-chara-tag"]
+tags = ["reviewed", "manual review"]
+library_ids = ["0123456789ABC"]
+
+[exclude_tags."no-work-tag"]
+tags = ["done"]
+library_ids = ["0123456789ABD"]
+""")
+        config = load_config(self.config_path)
+        self.assertEqual(config.exclude_tags["no-chara-tag"].tags, {"reviewed", "manual review"})
+        updated, _ = with_added_tag(config, "work:a")
+        save_config(self.config_path, updated)
+        self.assertEqual(load_config(self.config_path), updated)
+        removed, _ = with_removed_tag(updated, "no-chara-tag")
+        save_config(self.config_path, removed)
+        self.assertEqual(set(load_config(self.config_path).exclude_tags), {"no-work-tag"})
+
+    def test_scoped_exclusion_rejects_invalid_settings(self) -> None:
+        write_config(self.config_path, ["no-chara-tag"])
+        original = self.config_path.read_text().replace(
+            "[komga]", '[komga]\nlibrary_ids = ["0123456789ABC"]',
+        )
+        cases = [
+            ('"not-registered"', '["reviewed"]', '["0123456789ABC"]'),
+            ('"no-chara-tag"', '[]', '["0123456789ABC"]'),
+            ('"no-chara-tag"', '[" "]', '["0123456789ABC"]'),
+            ('"no-chara-tag"', '["reviewed", "reviewed"]', '["0123456789ABC"]'),
+            ('"no-chara-tag"', '["reviewed"]', '[]'),
+            ('"no-chara-tag"', '["reviewed"]', '["0123456789ABD"]'),
+            ('"no-chara-tag"', '["reviewed"]', '["0123456789ABC", "0123456789ABC"]'),
+        ]
+        for key, tags, ids in cases:
+            self.config_path.write_text(original + f"\n[exclude_tags.{key}]\ntags = {tags}\nlibrary_ids = {ids}\n")
+            with self.subTest(key=key, tags=tags, ids=ids), self.assertRaises(ConfigError):
+                load_config(self.config_path)
+
     def test_url_requires_explicit_port(self) -> None:
         write_config(self.config_path)
         self.config_path.write_text(self.config_path.read_text().replace(":25600", ""), encoding="utf-8")

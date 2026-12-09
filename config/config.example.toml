@@ -5,6 +5,8 @@ favorite_tags = [
 ]
 
 [komga]
+# Optional nonempty allowlist. Omit to search all visible Libraries.
+# library_ids = ["0123456789ABC"]
 url = "http://komga.home.arpa:80"
 api_key_file = "/etc/ktrs/api-key"
 timeout_seconds = 30
@@ -13,3 +15,8 @@ page_size = 100
 [storage]
 state_file = "/var/lib/ktrs/state.json"
 lock_file = "/run/lock/ktrs.lock"
+
+# Optional per-favorite exclusions. IDs must also appear in komga.library_ids.
+# [exclude_tags."no-chara-tag"]
+# tags = ["reviewed"]
+# library_ids = ["0123456789ABC"]

@@ -156,6 +156,42 @@ An alternate config can be selected before the subcommand:
 ktrs --config /etc/ktrs/config.toml status
 ```
 
+### Exclude tags in selected Libraries
+
+Manage exclusions per registered favorite with the existing `ktrs` command.
+Replace the sample IDs with IDs already present in `komga.library_ids`.
+
+```bash
+ktrs exclusion add no-chara-tag --exclude-tag reviewed --library-id 0123456789ABC
+ktrs exclusion list
+ktrs exclusion list no-chara-tag
+ktrs exclusion add no-chara-tag --exclude-tag done --library-id 0123456789ABD
+ktrs exclusion remove no-chara-tag --exclude-tag done
+ktrs exclusion remove no-chara-tag --library-id 0123456789ABD
+ktrs exclusion clear no-chara-tag
+```
+
+Use both options to create a rule. To change an existing rule, supply either
+option or both. Repeat either option to pass multiple values in one operation.
+Use `clear` to remove a rule, including when removing its last tag or last ID.
+The CLI saves settings atomically under the regular KTRS lock. These commands
+do not contact Komga or trigger synchronization. Review the list, then run
+`ktrs sync --tag no-chara-tag --dry-run` followed by
+`ktrs sync --tag no-chara-tag` when ready.
+
+Matching is exact and case-sensitive. A Book is excluded if it has any configured
+exclusion tag and its Library is listed in the rule. Books in other Libraries
+and favorites without a rule use the existing inclusion criteria. A tag does
+not need to exist in Komga yet. Removing a favorite also removes its rule.
+
+KTRS validates the complete inclusion search before applying exclusions.
+If the inclusion search is empty or exclusions remove every candidate, KTRS
+reports a safety failure before sending a readlist update or create request.
+Komga 1.30.2 rejects empty membership in both operations. Once the desired
+membership is nonempty, sync can update the same managed readlist.
+Clearing the exclusion and syncing recalculates membership from the current
+Book tags.
+
 ## CLI
 
 ```bash
@@ -273,3 +309,7 @@ Before any production write:
    libraries.
 
 No production Canary is part of Phase 2.
+
+### Library scope
+
+Set `komga.library_ids` to a nonempty list of Library IDs to restrict exact-tag Book searches. KTRS checks the Library ID in every result. Leaving the setting out keeps the existing unscoped behavior. Before tightening the scope on managed readlists, run `sync --dry-run` and review the membership changes.

@@ -9,7 +9,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
-from .errors import ApiNotFoundError, ApiResponseError, ApiTransportError
+from .errors import ApiNotFoundError, ApiResponseError, ApiTransportError, SafetyError
+from .models import TagExclusion
 
 MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 MAX_PAGES = 10_000
@@ -41,7 +42,8 @@ def urllib_transport(method: str, url: str, headers: dict[str, str], body: bytes
 
 
 class KomgaClient:
-    def __init__(self, base_url: str, api_key: str, *, timeout: float = 30, page_size: int = 100, transport: Transport = urllib_transport):
+    def __init__(self, base_url: str, api_key: str, *, timeout: float = 30, page_size: int = 100,
+                 library_ids: tuple[str, ...] = (), transport: Transport = urllib_transport):
         parsed = urlsplit(base_url)
         if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.port is None:
             raise ValueError("invalid Komga URL")
@@ -54,6 +56,7 @@ class KomgaClient:
         self.timeout = timeout
         self.page_size = page_size
         self.transport = transport
+        self.library_ids = frozenset(library_ids)
         self._origin = (parsed.scheme, parsed.hostname, parsed.port)
 
     def _request(self, method: str, path: str, *, payload: dict[str, Any] | None = None, expected: tuple[int, ...] = (200,)) -> Any:
@@ -108,9 +111,18 @@ class KomgaClient:
             raise ApiResponseError("Komga pagination last flag is inconsistent")
         return content, total, pages, last
 
-    def search_book_ids_by_exact_tag(self, tag: str) -> list[str]:
-        payload = {"condition": {"tag": {"operator": "is", "value": tag}}}
+    def search_book_ids_by_exact_tag(self, tag: str, *, exclusion: TagExclusion | None = None) -> list[str]:
+        if exclusion is not None and (not exclusion.library_ids or not exclusion.tags
+                                      or not exclusion.library_ids <= self.library_ids):
+            raise SafetyError("tag exclusion requires a nonempty subset of the allowed Libraries")
+        condition: dict[str, Any] = {"tag": {"operator": "is", "value": tag}}
+        if self.library_ids:
+            libraries = [{"libraryId": {"operator": "is", "value": library_id}}
+                         for library_id in sorted(self.library_ids)]
+            condition = {"allOf": [condition, {"anyOf": libraries}]}
+        payload = {"condition": condition}
         books: dict[str, datetime] = {}
+        excluded: set[str] = set()
         page = 0
         expected_total: int | None = None
         expected_pages: int | None = None
@@ -139,13 +151,21 @@ class KomgaClient:
                     raise ApiResponseError("Komga book tags are incomplete")
                 if tag not in tags:
                     raise ApiResponseError("Komga returned a book without the exact requested tag")
+                library_id = book.get("libraryId")
+                if self.library_ids and (not isinstance(library_id, str) or library_id not in self.library_ids):
+                    raise ApiResponseError("Komga returned a Book outside the allowed Libraries")
                 books[book_id] = created_at
+                if (exclusion is not None and library_id in exclusion.library_ids
+                        and not exclusion.tags.isdisjoint(tags)):
+                    excluded.add(book_id)
             if last:
                 break
             page += 1
         if expected_total is None or len(books) != expected_total:
             raise ApiResponseError("Komga book search result is incomplete")
-        by_id = sorted(books.items())
+        if exclusion is not None and not books:
+            raise SafetyError("exact tag search succeeded with 0 Books; empty create/update requires human confirmation")
+        by_id = sorted((book_id, created_at) for book_id, created_at in books.items() if book_id not in excluded)
         return [book_id for book_id, _ in sorted(by_id, key=lambda item: item[1], reverse=True)]
 
     def list_book_tags(self) -> list[str]:

@@ -6,7 +6,7 @@ from typing import Any
 
 from .errors import ApiNotFoundError, KtrsError, SafetyError
 from .komga import KomgaClient
-from .models import SyncResult
+from .models import SyncResult, TagExclusion
 from .ownership import (
     OWNERSHIP_MODE,
     format_summary,
@@ -35,11 +35,13 @@ ownership_summary = legacy_ownership_summary
 
 
 class SyncEngine:
-    def __init__(self, client: KomgaClient, store: StateStore, *, dry_run: bool = False, clock=lambda: datetime.now(timezone.utc)):
+    def __init__(self, client: KomgaClient, store: StateStore, *, dry_run: bool = False,
+                 clock=lambda: datetime.now(timezone.utc), exclude_tags: dict[str, TagExclusion] | None = None):
         self.client = client
         self.store = store
         self.dry_run = dry_run
         self.clock = clock
+        self.exclude_tags = exclude_tags or {}
 
     @staticmethod
     def _assert_owned(readlist: dict[str, Any], record: dict[str, Any]) -> None:
@@ -75,11 +77,17 @@ class SyncEngine:
         return after
 
     def sync_tag(self, state: dict[str, Any], tag: str) -> SyncResult:
-        desired = self.client.search_book_ids_by_exact_tag(tag)
-        if not desired:
-            raise SafetyError("exact tag search succeeded with 0 Books; empty create/update requires human confirmation")
         records = state["managed_readlists"]
         record = records.get(tag)
+        exclusion = self.exclude_tags.get(tag)
+        if exclusion is None:
+            desired = self.client.search_book_ids_by_exact_tag(tag)
+            if not desired:
+                raise SafetyError("exact tag search succeeded with 0 Books; empty create/update requires human confirmation")
+        else:
+            desired = self.client.search_book_ids_by_exact_tag(tag, exclusion=exclusion)
+            if not desired:
+                raise SafetyError("all Books were excluded; Komga does not allow empty readlist updates or creation")
         if record is None:
             name = readlist_name(tag)
             collisions = [item for item in self.client.list_readlists() if item["name"] == name]

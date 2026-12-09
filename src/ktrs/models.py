@@ -4,6 +4,12 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
+class TagExclusion:
+    tags: frozenset[str]
+    library_ids: frozenset[str]
+
+
+@dataclass(frozen=True)
 class SyncResult:
     tag: str
     readlist_id: str | None
