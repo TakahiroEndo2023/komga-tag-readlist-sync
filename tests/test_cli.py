@@ -240,6 +240,7 @@ library_ids = ["0123456789ABC"]
 
     def test_excluded_warning_dry_run_and_state(self):
         rows = [book(str(i), "work:z", "done") | {"libraryId": "0123456789ABC"} for i in range(11)]
+        rows[-1]["id"] = "0ABC123DE456F"
         pages = [page(rows[:10], 0, 11, 2), page(rows[10:], 1, 11, 2)]
         state = self.root / "state.json"
         for flag in (["--dry-run"], []):
@@ -263,6 +264,19 @@ library_ids = ["0123456789ABC"]
         self.assertIn("skipped_all_excluded", out)
         self.assertIn("result: failed", out)
         self.assertIn("offline", out)
+
+    def test_invalid_book_id_stops_before_exclusion_and_next_tag(self):
+        for book_id in ("   ", "\x00", "../bad", "a b", "a\nb", "a\\b", ".", ".."):
+            with self.subTest(book_id=book_id):
+                row = book(book_id, "work:z", "done") | {"libraryId": "0123456789ABC"}
+                code, out, _ = self.excluded_sync([page([row], 0, 1, 1), ApiTransportError("unexpected next tag")])
+                self.assertEqual(code, 2)
+                self.assertIn("result: failed", out)
+                self.assertNotIn("skipped_all_excluded", out)
+                self.assertNotIn("tag: work:zz", out)
+                results = json.loads((self.root / "state.json").read_text())["sync_results"]
+                self.assertEqual(set(results), {"work:z"})
+                self.assertEqual(results["work:z"]["result"], "failed")
 
     def test_exclusions_never_hide_failed_validation(self):
         row = book("b", "work:z", "done") | {"libraryId": "0123456789ABC"}

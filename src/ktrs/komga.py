@@ -17,6 +17,12 @@ MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 MAX_PAGES = 10_000
 
 
+def _valid_sync_book_id(value: Any) -> bool:
+    # Sync accepts opaque IDs of varying lengths, but only a single path segment.
+    return (isinstance(value, str) and value not in ("", ".", "..")
+            and value.isprintable() and not re.search(r"[\s/\\?#%]", value))
+
+
 def _valid_entity_id(value: Any) -> bool:
     return isinstance(value, str) and re.fullmatch(r"[0-9A-Z]{13}", value) is not None
 
@@ -146,8 +152,8 @@ class KomgaClient:
                 created = book.get("created")
                 metadata = book.get("metadata")
                 tags = metadata.get("tags") if isinstance(metadata, dict) else None
-                if not isinstance(book_id, str) or not book_id or book_id in books:
-                    raise ApiResponseError("Komga book identity is missing or duplicated")
+                if not _valid_sync_book_id(book_id) or book_id in books:
+                    raise ApiResponseError("Komga book identity is invalid or duplicated")
                 if not isinstance(created, str):
                     raise ApiResponseError("Komga book created timestamp is missing or invalid")
                 try:
