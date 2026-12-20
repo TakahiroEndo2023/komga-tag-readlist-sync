@@ -185,10 +185,14 @@ and favorites without a rule use the existing inclusion criteria. A tag does
 not need to exist in Komga yet. Removing a favorite also removes its rule.
 
 KTRS validates the complete inclusion search before applying exclusions.
-If the inclusion search is empty or exclusions remove every candidate, KTRS
-reports a safety failure before sending a readlist update or create request.
-Komga 1.30.2 rejects empty membership in both operations. Once the desired
-membership is nonempty, sync can update the same managed readlist.
+An empty inclusion search still stops sync. When a validated nonempty search
+is entirely excluded, KTRS reports a WARNING and records
+`skipped_all_excluded` with zero eligible Books. No Readlist is created or
+changed. Existing membership may be stale. Sync continues with the next tag
+and exits 0 unless another error occurs. Dry-run only reports the result.
+Incomplete searches, access errors, ownership conflicts and pending creation
+still stop sync with exit 2. Komga 1.30.2 rejects empty membership. Normal
+sync resumes when eligible Books return.
 Clearing the exclusion and syncing recalculates membership from the current
 Book tags.
 

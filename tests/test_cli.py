@@ -5,6 +5,7 @@ import io
 import json
 import tempfile
 import unittest
+from functools import partial
 from pathlib import Path
 from unittest import mock
 
@@ -12,7 +13,9 @@ from ktrs.cli import main
 from ktrs.config import load_config
 from ktrs.errors import ApiTransportError
 from ktrs.locking import ProcessLock
+from ktrs.komga import KomgaClient, Response
 from ktrs.models import TagExclusion
+from tests.test_komga_client import book, page
 
 
 class CliTests(unittest.TestCase):
@@ -207,6 +210,87 @@ library_ids = ["0123456789ABC"]
             )
         self.assertEqual(code, 0)
         self.assertEqual(load_config(self.config).favorite_tags, ("work:added", "work:z"))
+
+    def excluded_sync(self, pages, *args):
+        config = self.config.read_text().replace('[komga]', '[komga]\nlibrary_ids = ["0123456789ABC"]')
+        config = config.replace('["work:z"]', '["work:z", "work:zz"]')
+        test_config = self.root / "excluded.toml"
+        test_config.write_text(config + """
+[exclude_tags."work:z"]
+tags = ["done"]
+library_ids = ["0123456789ABC"]
+""")
+        responses = iter(pages)
+
+        def transport(method, url, headers, body, timeout):
+            if method == "POST" and "/books/list?" in url:
+                value = next(responses)
+            else:
+                self.assertEqual(method, "GET")
+                self.assertIn("/readlists?", url)
+                value = page([], 0, 0, 0)
+            if isinstance(value, Exception):
+                raise value
+            return Response(200, json.dumps(value).encode(), url)
+
+        with mock.patch.object(self, "config", test_config), mock.patch(
+            "ktrs.cli.KomgaClient", partial(KomgaClient, transport=transport)
+        ):
+            return self.invoke("sync", *args)
+
+    def test_excluded_warning_dry_run_and_state(self):
+        rows = [book(str(i), "work:z", "done") | {"libraryId": "0123456789ABC"} for i in range(11)]
+        rows[-1]["id"] = "0ABC123DE456F"
+        pages = [page(rows[:10], 0, 11, 2), page(rows[10:], 1, 11, 2)]
+        state = self.root / "state.json"
+        for flag in (["--dry-run"], []):
+            code, out, err = self.excluded_sync(pages, "--tag", "work:z", *flag)
+            self.assertEqual((code, err), (0, ""))
+            self.assertIn("result: skipped_all_excluded", out)
+            self.assertIn("WARNING", out)
+            if flag:
+                self.assertIn("(dry-run)", out)
+                self.assertFalse(state.exists())
+        data = json.loads(state.read_text())
+        self.assertEqual(data["managed_readlists"], {})
+        result = data["sync_results"]["work:z"]
+        self.assertEqual((result["result"], result["book_count"]), ("skipped_all_excluded", 0))
+        self.assertIn("WARNING", result["detail"])
+
+    def test_excluded_does_not_mask_next_failure(self):
+        row = book("b", "work:z", "done") | {"libraryId": "0123456789ABC"}
+        code, out, _ = self.excluded_sync([page([row], 0, 1, 1), ApiTransportError("offline")])
+        self.assertEqual(code, 2)
+        self.assertIn("skipped_all_excluded", out)
+        self.assertIn("result: failed", out)
+        self.assertIn("offline", out)
+
+    def test_invalid_book_id_stops_before_exclusion_and_next_tag(self):
+        for book_id in ("   ", "\x00", "../bad", "a b", "a\nb", "a\\b", ".", ".."):
+            with self.subTest(book_id=book_id):
+                row = book(book_id, "work:z", "done") | {"libraryId": "0123456789ABC"}
+                code, out, _ = self.excluded_sync([page([row], 0, 1, 1), ApiTransportError("unexpected next tag")])
+                self.assertEqual(code, 2)
+                self.assertIn("result: failed", out)
+                self.assertNotIn("skipped_all_excluded", out)
+                self.assertNotIn("tag: work:zz", out)
+                results = json.loads((self.root / "state.json").read_text())["sync_results"]
+                self.assertEqual(set(results), {"work:z"})
+                self.assertEqual(results["work:z"]["result"], "failed")
+
+    def test_exclusions_never_hide_failed_validation(self):
+        row = book("b", "work:z", "done") | {"libraryId": "0123456789ABC"}
+        for value in (page([], 0, 0, 0), page([row], 0, 2, 1), page([row], 0, 1, 0),
+                      page([row, row], 0, 2, 1), page([row | {"id": ""}], 0, 1, 1),
+                      page([row | {"metadata": None}], 0, 1, 1),
+                      page([row | {"libraryId": "outside"}], 0, 1, 1),
+                      page([row | {"metadata": {"tags": ["done"]}}], 0, 1, 1),
+                      ApiTransportError("offline")):
+            with self.subTest(value=value):
+                code, out, _ = self.excluded_sync([value])
+                self.assertEqual(code, 2)
+                self.assertIn("result: failed", out)
+                self.assertNotIn("skipped_all_excluded", out)
 
     def test_status_without_state(self):
         code, out, _ = self.invoke("status")
