@@ -76,6 +76,11 @@ class SyncEngine:
             raise SafetyError("Komga readlist GET verification failed")
         return after
 
+    def _excluded_result(self, tag: str, readlist_id: str | None) -> SyncResult:
+        return SyncResult(tag, readlist_id, 0, 0, 0, "skipped_all_excluded",
+                          "WARNING: all matching Books excluded; any existing membership retained",
+                          dry_run=self.dry_run)
+
     def sync_tag(self, state: dict[str, Any], tag: str) -> SyncResult:
         records = state["managed_readlists"]
         record = records.get(tag)
@@ -85,14 +90,15 @@ class SyncEngine:
             if not desired:
                 raise SafetyError("exact tag search succeeded with 0 Books; empty create/update requires human confirmation")
         else:
+            # The client rejects an empty inclusion search before applying exclusions.
             desired = self.client.search_book_ids_by_exact_tag(tag, exclusion=exclusion)
-            if not desired:
-                raise SafetyError("all Books were excluded; Komga does not allow empty readlist updates or creation")
         if record is None:
             name = readlist_name(tag)
             collisions = [item for item in self.client.list_readlists() if item["name"] == name]
             if collisions:
                 raise SafetyError("an unmanaged or conflicting readlist already has the KTRS name")
+            if not desired:
+                return self._excluded_result(tag, None)
             if self.dry_run:
                 return SyncResult(tag, None, len(desired), len(desired), 0, "created", "planned; no mutation sent", True)
             token = secrets.token_urlsafe(24)
@@ -123,6 +129,8 @@ class SyncEngine:
             return SyncResult(tag, created["id"], len(desired), len(desired), 0, "created")
 
         if record["status"] == "creation_pending":
+            if not desired:
+                raise SafetyError("cannot resolve pending creation with all Books excluded")
             current = self._resolve_pending(record)
             self._assert_owned(current, record)
             current_ids = current["bookIds"]
@@ -150,6 +158,8 @@ class SyncEngine:
         except ApiNotFoundError as exc:
             raise SafetyError("managed readlist was deleted in Komga; automatic recreation is forbidden") from exc
         self._assert_owned(current, record)
+        if not desired:
+            return self._excluded_result(tag, readlist_id)
         current_ids = current["bookIds"]
         if current_ids == desired:
             return SyncResult(tag, readlist_id, len(desired), 0, 0, "unchanged", dry_run=self.dry_run)

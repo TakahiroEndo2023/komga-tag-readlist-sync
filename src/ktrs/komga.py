@@ -135,6 +135,8 @@ class KomgaClient:
             query = urlencode({"page": page, "size": self.page_size, "sort": "id,asc"})
             value = self._request("POST", f"/api/v1/books/list?{query}", payload=payload)
             content, total, pages, last = self._validate_page(value, page, expected_total, expected_pages)
+            if exclusion is not None and total > 0 and (not pages or not content):
+                raise ApiResponseError("invalid nonempty Book search page")
             if expected_total is None:
                 expected_total, expected_pages = total, pages
             for book in content:

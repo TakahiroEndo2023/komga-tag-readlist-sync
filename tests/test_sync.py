@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -8,6 +9,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from ktrs.errors import ApiNotFoundError, ApiTransportError, SafetyError
+from ktrs.komga import KomgaClient, Response
 from ktrs.models import TagExclusion
 from ktrs.state import StateStore, empty_state
 from ktrs.ownership import OWNERSHIP_MODE, format_summary, ownership_proof
@@ -116,27 +118,89 @@ class SyncTests(unittest.TestCase):
         }
         return record
 
-    def test_scoped_exclusion_stops_before_sending_empty_membership(self):
-        record = self.manage(ids=["b1"])
+    def excluded_engine(self, dry_run=False):
         rule = TagExclusion(frozenset({"reviewed"}), frozenset({"target"}))
-        desired = []
+        search = self.client.search_book_ids_by_exact_tag
 
-        def search(tag, *, exclusion):
-            self.assertEqual((tag, exclusion), (self.tag, rule))
-            return desired.copy()
+        def filtered(tag, *, exclusion=None):
+            self.assertEqual(exclusion, rule if tag == self.tag else None)
+            return search(tag)
 
-        self.client.search_book_ids_by_exact_tag = search
-        for state in (empty_state(), self.state):
-            for dry_run in (True, False):
-                engine = SyncEngine(self.client, self.store, exclude_tags={self.tag: rule}, dry_run=dry_run)
-                with self.subTest(state=state, dry_run=dry_run), self.assertRaisesRegex(SafetyError, "all Books were excluded"):
-                    engine.sync_tag(state, self.tag)
+        self.client.search_book_ids_by_exact_tag = filtered
+        return SyncEngine(self.client, self.store, exclude_tags={self.tag: rule},
+                          dry_run=dry_run, clock=lambda: FIXED_NOW)
+
+    def test_all_excluded_preserves_stale_membership_then_resumes(self):
+        self.manage(ids=["old2", "old1"])
+        before = copy.deepcopy(self.client.readlists)
+        records = copy.deepcopy(self.state["managed_readlists"])
+        engine = self.excluded_engine(dry_run=True)
+        results, failed = engine.run(self.state, [self.tag])
+        self.assertFalse(failed)
+        self.assertTrue(results[0].dry_run)
+        self.assertFalse(self.store.path.exists())
+        engine.dry_run = False
+        results, failed = engine.run(self.state, [self.tag])
+        self.assertFalse(failed)
+        self.assertEqual(results[0].readlist_id, "r1")
+        self.assertEqual(results[0].result, "skipped_all_excluded")
         self.assertEqual(self.client.mutations, [])
-        self.assertEqual(self.client.get_readlist(record["readlist_id"])["bookIds"], ["b1"])
-        desired.extend(["b1", "b2"])
-        engine = SyncEngine(self.client, self.store, exclude_tags={self.tag: rule}, clock=lambda: FIXED_NOW)
-        self.assertEqual(engine.sync_tag(self.state, self.tag).added_count, 1)
-        self.assertEqual(self.client.get_readlist(record["readlist_id"])["bookIds"], ["b1", "b2"])
+        self.assertEqual(self.client.readlists, before)
+        self.assertEqual(self.store.load()["managed_readlists"], records)
+        self.client.books_by_tag[self.tag] = ["new"]
+        self.assertEqual(engine.sync_tag(self.state, self.tag).result, "updated")
+        self.assertEqual(self.client.readlists["r1"]["bookIds"], ["new"])
+
+    def test_all_excluded_checks_ownership_and_pending_creation(self):
+        record = self.manage()
+        engine = self.excluded_engine()
+        with self.assertRaisesRegex(SafetyError, "conflicting"):
+            engine.sync_tag(empty_state(), self.tag)
+        record["status"] = "creation_pending"
+        with self.assertRaisesRegex(SafetyError, "pending"):
+            engine.sync_tag(self.state, self.tag)
+        record["status"] = "managed"
+        self.client.readlists["r1"]["summary"] = "changed"
+        with self.assertRaisesRegex(SafetyError, "ownership"):
+            engine.sync_tag(self.state, self.tag)
+        self.client.readlists.clear()
+        with self.assertRaisesRegex(SafetyError, "deleted"):
+            engine.sync_tag(self.state, self.tag)
+        self.assertEqual(self.client.mutations, [])
+
+    def test_all_excluded_rejects_denied_or_wrong_readlist(self):
+        self.manage()
+        rule = TagExclusion(frozenset({"done"}), frozenset({"target"}))
+        row = {"id": "b", "libraryId": "target", "created": FIXED_CREATED,
+               "metadata": {"tags": [self.tag, "done"]}}
+        wrong = self.client.readlists["r1"] | {"id": "r2"}
+
+        def transport(method, url, headers, body, timeout):
+            if method == "POST" and "/books/list?" in url:
+                payload = {"content": [row], "number": 0, "numberOfElements": 1,
+                           "totalElements": 1, "totalPages": 1, "last": True}
+                return Response(200, json.dumps(payload).encode(), url)
+            self.assertEqual(method, "GET")
+            self.assertTrue(url.endswith("/readlists/r1"))
+            return Response(status, json.dumps(wrong).encode(), url)
+
+        client = KomgaClient("http://komga.example:25600", "test-key",
+                             library_ids=("target",), transport=transport)
+        engine = SyncEngine(client, self.store, exclude_tags={self.tag: rule})
+        for status in (403, 200):
+            with self.subTest(status=status):
+                results, failed = engine.run(self.state, [self.tag])
+                self.assertTrue(failed)
+                self.assertEqual(results[0].result, "failed")
+                self.assertIn("403" if status == 403 else "identity mismatch", results[0].detail)
+
+    def test_all_excluded_allows_next_tag_to_create(self):
+        self.client.books_by_tag["work:b"] = ["b2"]
+        results, failed = self.excluded_engine().run(self.state, [self.tag, "work:b"])
+        self.assertFalse(failed)
+        self.assertEqual([r.result for r in results], ["skipped_all_excluded", "created"])
+        self.assertEqual(self.client.mutations, [("POST", "r1", ["b2"])])
+        self.assertNotIn(self.tag, self.store.load()["managed_readlists"])
 
     def test_initial_create_then_idempotent_unchanged(self):
         self.client.books_by_tag[self.tag] = ["b2", "b1", "b2"]
