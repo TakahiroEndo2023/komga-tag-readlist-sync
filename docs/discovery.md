@@ -5,6 +5,8 @@ existing unscoped or explicit-only installations continue to operate as before.
 Do not enable discovery for a verification unit. The mark-tag command still
 requires explicit Library names.
 
+See [current scope and approved exceptions](commands.md#scope) for ubsv.
+
 ## Static configuration
 
 Keep the existing explicit IDs and per-favorite exclusion rules. Under

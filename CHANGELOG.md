@@ -1,6 +1,8 @@
 # Changelog
 
-## 1.2.0 (candidate)
+[GitHub Releases](https://github.com/TakahiroEndo2023/komga-tag-readlist-sync/releases) が公開履歴の正本。以下は安定版の差分索引。
+
+## [1.2.0](https://github.com/TakahiroEndo2023/komga-tag-readlist-sync/releases/tag/v1.2.0)
 
 - Opt in to literal author Library prefix discovery. Manual runs, dry-runs,
   timers and MI use the same per-sync scope. Existing installations with no
@@ -12,7 +14,7 @@
 - Review [activation and rollback](docs/discovery.md) before enabling.
   Portal schema v1 and Readlist ownership/lifecycle rules remain unchanged.
 
-## 1.1.0 (release candidate, unpublished)
+## [1.1.0](https://github.com/TakahiroEndo2023/komga-tag-readlist-sync/releases/tag/v1.1.0)
 
 - Retire owned no-chara-tag and no-work-tag Readlists after verified full
   exclusion. Eligible Books trigger recreation with a new ID. Empty source
@@ -24,7 +26,7 @@
 - Block sync if link invalidation fails. Withdraw the affected snapshot when
   possible and report a potentially stale ID if the directory is read-only.
 
-## 1.0.0
+## [1.0.0](https://github.com/TakahiroEndo2023/komga-tag-readlist-sync/releases/tag/v1.0.0)
 
 KTRS moves to its first stable version. Existing configuration and managed
 Readlists carry forward from 0.5.0. No state migration is required. The state
