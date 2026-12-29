@@ -1,0 +1,14 @@
+test_crash_on_either_side_of_delete (tests.test_candidate.CandidateTests.test_crash_on_either_side_of_delete) ... ok
+test_failed_final_publication_after_delete (tests.test_candidate.CandidateTests.test_failed_final_publication_after_delete) ... ok
+test_incomplete_inclusion_never_reaches_delete (tests.test_candidate.CandidateTests.test_incomplete_inclusion_never_reaches_delete) ... ok
+test_initial_replace_failure_withdraws_old_link (tests.test_candidate.CandidateTests.test_initial_replace_failure_withdraws_old_link) ... ok
+test_no_pp_deployment (tests.test_candidate.CandidateTests.test_no_pp_deployment) ... ok
+test_published_samples_match (tests.test_candidate.CandidateTests.test_published_samples_match) ... ok
+test_readonly_output_blocks_mutation_and_preserves_timestamp (tests.test_candidate.CandidateTests.test_readonly_output_blocks_mutation_and_preserves_timestamp) ... ok
+test_public_projection (tests.test_lifecycle.Lifecycle.test_public_projection) ... ok
+test_public_replacement_failure_retains_unknown (tests.test_lifecycle.Lifecycle.test_public_replacement_failure_retains_unknown) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 0.027s
+
+OK
