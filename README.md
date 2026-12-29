@@ -16,13 +16,13 @@ Ingest (MI) or Komga Auto Tagger (KAT).
   timestamp descending. Equal timestamps are ordered by Book ID ascending.
   Missing or invalid registration timestamps stop synchronization; file
   modification and publication dates are never used as fallbacks.
-- Existing Readlist IDs are retained. An unchanged ordered ID list is never
+- Membership updates retain the Readlist ID. An unchanged ordered ID list is never
   PATCHed.
 - A PATCH is followed by GET verification of ownership metadata and the exact
   ordered Book ID list.
 - A successful zero-result search never empties or creates a Readlist. It is
   reported as requiring human confirmation.
-- A deleted managed Readlist is not recreated automatically.
+- An unexpectedly deleted managed Readlist is not recreated automatically.
 - A matching name alone never establishes KTRS ownership.
 - Network requests are bounded by a timeout and are never retried.
 - `sync --dry-run` sends the read-only Book-search POST and GET requests, but
@@ -30,7 +30,8 @@ Ingest (MI) or Komga Auto Tagger (KAT).
 - A nonblocking `flock` prevents concurrent KTRS commands that can mutate
   configuration, state, or Komga.
 
-KTRS never sends a DELETE request to Komga.
+Only `no-chara-tag` and `no-work-tag` support planned Readlist deletion.
+See [lifecycle, recovery and Portal integration](docs/lifecycle.md).
 
 ## Managed Readlist identity
 
@@ -186,7 +187,10 @@ not need to exist in Komga yet. Removing a favorite also removes its rule.
 
 KTRS validates the complete inclusion search before applying exclusions.
 An empty inclusion search still stops sync. When a validated nonempty search
-is entirely excluded, KTRS reports a WARNING and records
+is entirely excluded for `no-chara-tag` or `no-work-tag`, sync deletes the
+verified managed Readlist and recreates it with a new ID when eligible Books
+return. A missing managed ID without recorded intent still stops sync.
+For every other tag, full exclusion reports a WARNING and records
 `skipped_all_excluded` with zero eligible Books. No Readlist is created or
 changed. Existing membership may be stale. Sync continues with the next tag
 and exits 0 unless another error occurs. Dry-run only reports the result.

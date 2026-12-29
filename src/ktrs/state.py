@@ -7,6 +7,7 @@ from typing import Any
 
 from .atomic import atomic_write_json, reject_symlink
 from .errors import StateError
+from .models import LIFECYCLE_TAGS
 
 SCHEMA_VERSION = 2
 
@@ -27,18 +28,26 @@ def validate_state(value: Any) -> dict[str, Any]:
     results = value.get("sync_results")
     if not isinstance(managed, dict) or not isinstance(results, dict):
         raise StateError("state managed_readlists and sync_results must be objects")
+    retired = value.get("retired_tags", [])
+    if (not isinstance(retired, list)
+            or any(not isinstance(t, str) or t not in LIFECYCLE_TAGS for t in retired)
+            or len(retired) != len(set(retired))):
+        raise StateError("invalid retired tags")
     for tag, record in managed.items():
         if not isinstance(tag, str) or not isinstance(record, dict):
             raise StateError("invalid managed readlist record")
         if record.get("tag") != tag:
             raise StateError(f"managed record tag mismatch: {tag}")
-        if record.get("status") not in {"creation_pending", "managed"}:
+        if record.get("status") == "deletion_pending":
+            if tag not in LIFECYCLE_TAGS or record.get("ownership_mode") != "local_hmac_v1":
+                raise StateError("invalid pending deletion")
+        elif record.get("status") not in {"creation_pending", "managed"}:
             raise StateError(f"invalid managed status: {tag}")
         for field in ("name", "ownership_token", "summary"):
             if not isinstance(record.get(field), str) or not record[field]:
                 raise StateError(f"managed record missing {field}: {tag}")
         readlist_id = record.get("readlist_id")
-        if record["status"] == "managed" and (not isinstance(readlist_id, str) or not readlist_id):
+        if record["status"] in {"managed", "deletion_pending"} and (not isinstance(readlist_id, str) or not readlist_id):
             raise StateError(f"managed record missing readlist_id: {tag}")
         if readlist_id is not None and (not isinstance(readlist_id, str) or not readlist_id):
             raise StateError(f"invalid readlist_id: {tag}")
@@ -49,7 +58,11 @@ def validate_state(value: Any) -> dict[str, Any]:
             for field in ("created_date", "ownership_proof"):
                 if not isinstance(record.get(field), str) or not record[field]:
                     raise StateError(f"managed record missing {field}: {tag}")
-    return deepcopy(value)
+    result = deepcopy(value)
+    if retired:
+        # v1.0 can recreate while preserving an unknown retired_tags extension.
+        result["retired_tags"] = [tag for tag in retired if tag not in managed]
+    return result
 
 
 class StateStore:

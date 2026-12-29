@@ -1,0 +1,43 @@
+# PP 担当向け　未処理リスト JSON v1
+
+統括調整案。PP、Caddy、権限、マウントは未変更。
+
+## 配置と配信
+
+本番 PP は 47ced32。public/index.html が同一オリジンの /status/overview.json を fetch する。公開側は /srv/personal-portal/current/public/status/overview.json から /var/lib/portal-status/overview.json へのリンク。既存 collector は 0644 で os.replace し、Caddy が owner 限定、Cache-Control no-store で配信する。
+
+KTRS は state_file の親の portal/ に、no-chara-tag.json と no-work-tag.json を個別に生成する。標準の本番パスは /home/ai/.local/state/ktrs/portal/。非公開のままでも動作する。各ファイルは 0640、同一ディレクトリ内の一時ファイル、fsync、replace、ディレクトリ fsync の順で置換する。
+
+推奨案は portal/ だけを ai 所有、専用読取グループ、2750 に事前設定し、/var/lib/portal-ktrs/ にディレクトリ単位で読み取り専用 bind する。個別ファイルの bind は置換に追従できない。Caddy にグループ読取・通過のみ許可し、PP の各 release に次の2ファイルのリンクだけを配置する。台帳親の公開、ディレクトリ全体の配信、資格情報の引渡しは行わない。既存の owner 制限と no-store を継承する。
+
+- /status/no-chara-tag.json → /var/lib/portal-ktrs/no-chara-tag.json
+- /status/no-work-tag.json → /var/lib/portal-ktrs/no-work-tag.json
+
+## 読取契約
+
+全6キー必須。schema_version は整数 1。tag はファイル名の拡張子を除いた値。checked_at は UTC の ISO 8601。例は架空の ID と時刻。
+
+| status | readlist_id | book_count | checked_at | 表示 |
+|---|---|---|---|---|
+| active | 英大文字・数字13桁 | 正整数 | 確認時刻 | 冊数とリンク |
+| empty | null | 0 | 確認時刻 | 0冊、リンクなし |
+| failed | null | null | 失敗判定時刻 | 同期失敗 |
+| unknown | null | null | null | 未確認 |
+
+```json
+{"schema_version":1,"tag":"no-chara-tag","status":"active","readlist_id":"0123456789ABC","book_count":8,"checked_at":"2026-12-29T07:00:00+00:00"}
+```
+```json
+{"schema_version":1,"tag":"no-chara-tag","status":"empty","readlist_id":null,"book_count":0,"checked_at":"2026-12-29T07:00:04+00:00"}
+```
+```json
+{"schema_version":1,"tag":"no-work-tag","status":"failed","readlist_id":null,"book_count":null,"checked_at":"2026-12-29T07:00:05+00:00"}
+```
+```json
+{"schema_version":1,"tag":"no-work-tag","status":"unknown","readlist_id":null,"book_count":null,"checked_at":null}
+```
+
+- 通常 sync は対象を先に unknown にし、実行結果保存後に判定済みタグを更新する。全体同期が中断した場合の後続タグは unknown。単一タグ同期は他方を触らない。お気に入り削除・除外設定変更時も該当ファイルを無効化する。dry-run は更新しない。2ファイル間の同時性は保証しない。
+- 先に既存リンクを外し、表示時・復帰時・クリック直前に cache: no-store で再取得する。新しい取得に古い応答が上書きしないようにする。active で全項目が妥当な場合だけ、PP 側で固定した Komga 基点の /readlists/{id} を組み立てる。旧 ID や名前検索へのフォールバックは禁止。
+- 欠落、HTTP エラー、不正形式、対象違い、未来時刻、期限超過は未確認。期限は毎日16時の同期に合わせて26時間を提案。期限内でも外部削除や同期開始前の障害は検知できない。より厳密な即時性が必要なら遷移時の API 確認を別途設計する。
+- 統括の決定事項は公開パス、読取グループと bind、Komga 基点（現行候補 http://komga.home.arpa）、有効期限、失敗時表示、配備順。切り戻し時は先にリンク提供を止める。旧 KTRS は JSON を更新しない。

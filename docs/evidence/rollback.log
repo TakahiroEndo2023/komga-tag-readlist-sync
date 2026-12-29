@@ -1,0 +1,4 @@
+reader 1.0.0
+PASS accepts active
+PASS accepts empty
+PASS rejects deletion_pending
