@@ -10,7 +10,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
-from .errors import ApiNotFoundError, ApiResponseError, ApiTransportError, SafetyError
+from .errors import ApiForbiddenError, ApiNotFoundError, ApiResponseError, ApiTransportError, SafetyError
 from .models import TagExclusion
 
 MAX_RESPONSE_BYTES = 32 * 1024 * 1024
@@ -80,6 +80,8 @@ class KomgaClient:
         final = urlsplit(response.final_url)
         if (final.scheme, final.hostname, final.port) != self._origin:
             raise ApiResponseError("Komga redirected outside the configured origin")
+        if response.status == 403:
+            raise ApiForbiddenError(f"Komga returned HTTP 403 for {method} {path.split('?')[0]}")
         if response.status == 404:
             raise ApiNotFoundError(f"Komga returned HTTP 404 for {path.split('?')[0]}")
         if response.status not in expected:
@@ -124,7 +126,7 @@ class KomgaClient:
 
     def search_book_ids_by_exact_tag(self, tag: str, *, exclusion: TagExclusion | None = None) -> list[str]:
         if exclusion is not None and (not exclusion.library_ids or not exclusion.tags
-                                      or not exclusion.library_ids <= self.library_ids):
+                                      or not (exclusion.library_ids | exclusion.auto_reviewed_ids) <= self.library_ids):
             raise SafetyError("tag exclusion requires a nonempty subset of the allowed Libraries")
         condition: dict[str, Any] = {"tag": {"operator": "is", "value": tag}}
         if self.library_ids:
@@ -168,8 +170,7 @@ class KomgaClient:
                 if self.library_ids and (not isinstance(library_id, str) or library_id not in self.library_ids):
                     raise ApiResponseError("Komga returned a Book outside the allowed Libraries")
                 books[book_id] = created_at
-                if (exclusion is not None and library_id in exclusion.library_ids
-                        and not exclusion.tags.isdisjoint(tags)):
+                if exclusion is not None and exclusion.excludes(library_id, tags):
                     excluded.add(book_id)
             if last:
                 break
