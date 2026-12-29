@@ -26,6 +26,10 @@ class ApiResponseError(ApiError):
     pass
 
 
+class ApiForbiddenError(ApiResponseError):
+    pass
+
+
 class ApiNotFoundError(ApiError):
     pass
 

@@ -7,6 +7,12 @@ from dataclasses import dataclass
 class TagExclusion:
     tags: frozenset[str]
     library_ids: frozenset[str]
+    auto_reviewed_ids: frozenset[str] = frozenset()
+
+    def excludes(self, library_id: str, tags: list[str]) -> bool:
+        configured = library_id in self.library_ids and not self.tags.isdisjoint(tags)
+        automatic = library_id in self.auto_reviewed_ids and "reviewed" in tags
+        return configured or automatic
 
 
 @dataclass(frozen=True)

@@ -1,5 +1,7 @@
 # Komga Tag Readlist Sync (KTRS)
 
+See [author Library discovery](docs/discovery.md) for optional prefix-based sync and the policy guard.
+
 KTRS is a small, on-demand CLI that finds Komga Books with an exact favorite
 tag and maintains a protected, cross-library Komga Readlist for that tag.
 

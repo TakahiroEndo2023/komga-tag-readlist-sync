@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import secrets
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 from .errors import ApiNotFoundError, KtrsError, SafetyError
 from .komga import KomgaClient
@@ -36,7 +36,9 @@ ownership_summary = legacy_ownership_summary
 
 class SyncEngine:
     def __init__(self, client: KomgaClient, store: StateStore, *, dry_run: bool = False,
-                 clock=lambda: datetime.now(timezone.utc), exclude_tags: dict[str, TagExclusion] | None = None):
+                 clock=lambda: datetime.now(timezone.utc), exclude_tags: dict[str, TagExclusion] | None = None,
+                 removal_guard: Callable[[str, set[str], TagExclusion | None], None] | None = None):
+        self.removal_guard = removal_guard
         self.client = client
         self.store = store
         self.dry_run = dry_run
@@ -203,6 +205,8 @@ class SyncEngine:
             self._assert_owned(current, record)
             current_ids = current["bookIds"]
             if current_ids != desired:
+                if self.removal_guard:
+                    self.removal_guard(tag, set(current_ids) - set(desired), exclusion)
                 if self.dry_run:
                     return self._difference_result(tag, current["id"], desired, current_ids, "updated", True, "planned pending recovery")
                 changed_summary = format_summary(tag, self.clock())
@@ -226,6 +230,8 @@ class SyncEngine:
         except ApiNotFoundError as exc:
             raise SafetyError("managed readlist was deleted in Komga; automatic recreation is forbidden") from exc
         self._assert_owned(current, record)
+        if self.removal_guard and (desired or tag in LIFECYCLE_TAGS):
+            self.removal_guard(tag, set(current["bookIds"]) - set(desired), exclusion)
         if not desired:
             if tag in LIFECYCLE_TAGS:
                 return self._delete_empty(state, tag, record, current, exclusion)

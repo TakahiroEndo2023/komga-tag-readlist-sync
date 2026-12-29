@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.0 (candidate)
+
+- Opt in to literal author Library prefix discovery. Manual runs, dry-runs,
+  timers and MI use the same per-sync scope. Existing installations with no
+  discovery settings keep the explicit behavior.
+- Apply reviewed exclusions to both work queues for automatically added
+  Libraries. Explicit Library rules keep precedence.
+- Pin identities, reject unexplained shrinkage and verify removed Books.
+  A new preflight supplements the original systemd Library boundary check.
+- Review [activation and rollback](docs/discovery.md) before enabling.
+  Portal schema v1 and Readlist ownership/lifecycle rules remain unchanged.
+
 ## 1.1.0 (release candidate, unpublished)
 
 - Retire owned no-chara-tag and no-work-tag Readlists after verified full

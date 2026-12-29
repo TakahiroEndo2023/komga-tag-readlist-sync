@@ -15,6 +15,7 @@ from .config import (
     with_removed_tag,
     with_updated_exclusion,
 )
+from .discovery import ScopedClient, check_policy, discover
 from .errors import KtrsError
 from .komga import KomgaClient
 from .locking import ProcessLock
@@ -73,6 +74,8 @@ def build_parser() -> argparse.ArgumentParser:
     mode = mark.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="show planned changes (default)")
     mode.add_argument("--apply", action="store_true", help="apply and confirm that other writers are excluded")
+    guard = sub.add_parser("check-scope", help="verify the pinned discovery policy without accessing Komga")
+    guard.add_argument("--policy", type=Path, required=True)
     sync = sub.add_parser("sync", help="synchronize managed readlists")
     sync.add_argument("--tag", help="synchronize one registered favorite tag")
     sync.add_argument("--dry-run", action="store_true", help="calculate changes without Komga mutation requests")
@@ -133,6 +136,10 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         config = load_config(args.config)
+        if args.command == "check-scope":
+            check_policy(config, args.policy)
+            print("KTRS discovery policy PASS")
+            return 0
         if args.command == "list":
             for tag in config.favorite_tags:
                 print(tag)
@@ -211,7 +218,23 @@ def main(argv: list[str] | None = None) -> int:
                 page_size=config.page_size,
                 library_ids=config.library_ids,
             )
-            results, failed = SyncEngine(client, store, dry_run=args.dry_run, exclude_tags=config.exclude_tags).run(state, tags)
+            if config.author_prefix:
+                config, snapshot, missing = discover(client, config, state)
+                client = ScopedClient(
+                    config.komga_url, client.api_key, timeout=config.timeout_seconds,
+                    page_size=config.page_size, library_ids=config.library_ids,
+                    snapshot=snapshot["libraries"], missing=missing,
+                )
+                print("effective_library_ids:", ",".join(config.library_ids))
+                if not preview and state.get("library_scope") != snapshot:
+                    # Record new identities before the first possible Komga mutation.
+                    state["library_scope"] = snapshot
+                    store.save(state)
+            elif "library_scope" in state:
+                raise KtrsError("discovery disabled with a saved scope; reconcile before narrowing")
+            engine = SyncEngine(client, store, dry_run=args.dry_run, exclude_tags=config.exclude_tags,
+                                removal_guard=client.verify_removals if config.author_prefix else None)
+            results, failed = engine.run(state, tags)
             if not preview:
                 for result in results:
                     publish(config.state_path, result.tag, result)
