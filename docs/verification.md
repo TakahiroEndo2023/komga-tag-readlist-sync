@@ -25,7 +25,7 @@
 
 ```bash
 python3 -B -c 'from setuptools.build_meta import build_wheel; build_wheel("dist")'
-wheel=dist/komga_tag_readlist_sync-1.1.0.dev0-py3-none-any.whl
+wheel=dist/komga_tag_readlist_sync-1.1.0-py3-none-any.whl
 PYTHONPATH="$PWD/$wheel" python3 -B -m unittest discover -v
 bash integration/verify.sh "$wheel"
 ```

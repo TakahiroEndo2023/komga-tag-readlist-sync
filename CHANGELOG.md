@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.1.0.dev0 (draft)
+## 1.1.0 (release candidate, unpublished)
 
 - Retire owned no-chara-tag and no-work-tag Readlists after verified full
   exclusion. Eligible Books trigger recreation with a new ID. Empty source
@@ -9,8 +9,10 @@
   operations before rollback to 1.0.0.
 - Publish private, atomic per-tag JSON for Portal integration. Distribution
   requires separate configuration. See docs/portal.md.
+- Block sync if link invalidation fails. Withdraw the affected snapshot when
+  possible and report a potentially stale ID if the directory is read-only.
 
-## 1.0.0 (unreleased)
+## 1.0.0
 
 KTRS moves to its first stable version. Existing configuration and managed
 Readlists carry forward from 0.5.0. No state migration is required. The state

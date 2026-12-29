@@ -1,7 +1,7 @@
 # KTRS-A-003　未処理リストの運用設計・配備案
 
 基準は 3eadeb70403557e70e90a125f4641e6db93c393b（v1.0.0）。
-開発版は 1.1.0.dev0。正式版の番号は未決定。
+正式候補は 1.1.0。公開と配備は第2承認後。
 [PP 契約](portal.md)と[試験記録](verification.md)を併読する。
 
 ## 判定順序
@@ -17,7 +17,7 @@
 
 - ubsv の実効 unit、timer、ラッパー、MI の起動先、Python、wheel とコードの一致を再取得する。基準は ai、/home/ai/.local/share/ktrs/venv-library-scope/bin/ktrs、/home/ai/.config/ktrs/config.toml、/home/ai/.local/state/ktrs/state.json。検証用 unit や他の設定と混在させない。
 - MI 起動・タイマー・手動同期と Komga の並行編集を調整し、実行中の処理がない保守時間帯を確保。旧環境、設定、台帳、ID、対象の現所属を非公開で保全する。台帳欠落、pending、所有不一致、設定差異なら停止。既存 schema 1/2 を読めるため一括変換は不要。
-- 開発 wheel は隔離用。承認した成果物のハッシュとテストを確認し独立した環境に展開。手動と systemd が同じ環境を指すように切り替える。PP 経路は別途調整。既存 ReadWritePaths 内の portal ディレクトリで作成・置換ができることを確認する。
+- 1.1.0.dev0 は隔離用。正式候補は 1.1.0。承認した成果物のハッシュとテストを確認し独立した環境に展開。手動と systemd が同じ環境を指すように切り替える。PP 経路は別途調整。既存 ReadWritePaths 内の portal ディレクトリで作成・置換ができることを確認する。
 - 新環境で各タグを `ktrs --config /home/ai/.config/ktrs/config.toml sync --tag no-chara-tag --dry-run` の形で確認し、全体 dry-run も確認する。A-002 時点の ID 0S0VPGBS1NWXA、8冊、937件全件除外は過去値。削除計画は当日の実測で再承認する。no-work-tag は現行設定に除外規則がないので検索 0 件でも削除しない。
 - **本番の通常同期は削除承認後のみ**。配備だけでタイマーや MI が削除し得るため、削除未承認のまま実効経路を切り替えない。承認対象だけを同期し、一覧、ID、台帳、公開情報、Book 不変を再確認。再同期で不要な変更がないこと、定時・MI の新規実行結果を確認する。
 - MI は systemctl start と実行時刻・Result を検査する。新結果名に依存しない。正常削除・empty は exit 0、検索 0 件・異常は exit 2 で後続タグを止める。追加の検索・一覧取得と JSON の I/O は実行時間、失敗率に影響し得る。MI のタイムアウトは変更せず、本番承認時に所要時間を採取する。

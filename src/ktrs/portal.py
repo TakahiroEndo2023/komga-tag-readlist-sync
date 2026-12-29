@@ -1,5 +1,6 @@
 """Public projection. Never serialize a state record or API response."""
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -31,4 +32,25 @@ def publish(state_path: Path, tag: str, result: SyncResult | None = None) -> Non
     }
     directory = state_path.parent / "portal"
     reject_symlink(directory)
-    atomic_write_text(directory / f"{tag}.json", json.dumps(data) + "\n", mode=0o640)
+    path = directory / f"{tag}.json"
+    reject_symlink(path)
+    try:
+        atomic_write_text(path, json.dumps(data) + "\n", mode=0o640)
+    except (StateError, OSError) as exc:
+        if result is not None:
+            raise StateError("cannot publish portal result") from exc
+        # Never start a remote mutation after failed invalidation. A missing
+        # projection also disables links if replace failed (e.g. disk full).
+        try:
+            reject_symlink(directory)
+            reject_symlink(path)
+            path.unlink(missing_ok=True)
+            if directory.is_dir():
+                fd = os.open(directory, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+        except (OSError, StateError) as cleanup:
+            raise StateError("portal invalidation failed; old ID may remain; sync blocked") from cleanup
+        raise StateError("portal invalidation failed; projection withdrawn; sync blocked") from exc
