@@ -1,5 +1,9 @@
 # Komga Tag Readlist Sync (KTRS)
 
+**[目的別コマンドリファレンス](docs/commands.md)** · [GitHub Releases](https://github.com/TakahiroEndo2023/komga-tag-readlist-sync/releases) · [差分索引](CHANGELOG.md)
+
+ubsv の通常運用は v1.2.0。既存7作者別 Library の reviewed 除外は人物側の未処理リストのみ。自動検出で追加した Library では両方の未処理リストに適用する。
+
 See [author Library discovery](docs/discovery.md) for optional prefix-based sync and the policy guard.
 
 KTRS is a small, on-demand CLI that finds Komga Books with an exact favorite
@@ -87,30 +91,17 @@ Do not edit `state.json` to adopt a manually created Readlist.
 
 - Python 3.11 or later
 - A Komga 1.29.1-compatible endpoint with an explicit port
-- A dedicated Komga API key belonging to an ADMIN user (create and update
-  Readlist operations require ADMIN)
+- A dedicated Komga API key with ADMIN rights for managed Readlist operations
 
 KTRS has no mandatory third-party Python dependencies.
 
 ## Installation
 
-The recommended production layout is an isolated virtual environment:
-
-```bash
-python3 -m venv /home/ai/.local/share/ktrs/venv
-/home/ai/.local/share/ktrs/venv/bin/pip install /home/ai/projects/komga-tag-readlist-sync
-/home/ai/.local/share/ktrs/venv/bin/ktrs --version
-```
-
-Systemd unit templates are included in `deploy/systemd`; installation remains
-an explicit administrator operation.
-
-For source-tree development:
-
-```bash
-cd /home/ai/projects/komga-tag-readlist-sync
-PYTHONPATH=src python3 -m ktrs --help
-```
+For a new installation, use a private virtual environment and a verified
+release wheel. The systemd files in deploy/systemd are templates. Existing
+ubsv installations use a versioned environment and two scope preflights.
+See [effective entry points](docs/commands.md#status) and
+[scope checks](docs/commands.md#scope). Do not install over that environment.
 
 ## Configuration
 
@@ -121,7 +112,7 @@ location:
 ~/.config/ktrs/config.toml
 ```
 
-Minimal per-user example:
+Minimal example for a new, unscoped installation. Do not use it to replace a scoped configuration:
 
 ```toml
 favorite_tags = ["no-chara-tag", "no-work-tag"]
@@ -153,7 +144,7 @@ chmod 600 ~/.config/ktrs/config.toml ~/.config/ktrs/api-key
 
 Do not commit a real API key. The sample contains no credential.
 
-An alternate config can be selected before the subcommand:
+An alternate config can be selected before the subcommand (standalone example only):
 
 ```bash
 ktrs --config /etc/ktrs/config.toml status
@@ -161,26 +152,9 @@ ktrs --config /etc/ktrs/config.toml status
 
 ### Exclude tags in selected Libraries
 
-Manage exclusions per registered favorite with the existing `ktrs` command.
-Replace the sample IDs with IDs already present in `komga.library_ids`.
-
-```bash
-ktrs exclusion add no-chara-tag --exclude-tag reviewed --library-id 0123456789ABC
-ktrs exclusion list
-ktrs exclusion list no-chara-tag
-ktrs exclusion add no-chara-tag --exclude-tag done --library-id 0123456789ABD
-ktrs exclusion remove no-chara-tag --exclude-tag done
-ktrs exclusion remove no-chara-tag --library-id 0123456789ABD
-ktrs exclusion clear no-chara-tag
-```
-
-Use both options to create a rule. To change an existing rule, supply either
-option or both. Repeat either option to pass multiple values in one operation.
-Use `clear` to remove a rule, including when removing its last tag or last ID.
-The CLI saves settings atomically under the regular KTRS lock. These commands
-do not contact Komga or trigger synchronization. Review the list, then run
-`ktrs sync --tag no-chara-tag --dry-run` followed by
-`ktrs sync --tag no-chara-tag` when ready.
+Use [exclusion management](docs/commands.md#settings) for explicit rules.
+The list command shows configured rules. Discovery adds runtime rules only
+for automatically included Libraries. See [scope precedence](docs/commands.md#scope).
 
 Matching is exact and case-sensitive. A Book is excluded if it has any configured
 exclusion tag and its Library is listed in the rule. Books in other Libraries
@@ -204,27 +178,14 @@ Book tags.
 
 ## CLI
 
-```bash
-ktrs add character:suzuki_hana
-ktrs remove character:suzuki_hana
-ktrs list
-ktrs status
-ktrs sync
-ktrs sync --tag character:suzuki_hana
-ktrs sync --dry-run
-ktrs migrate-summaries
-ktrs --help
-ktrs --version
-```
-
-Non-empty `character:<value>` and `work:<value>` tags are accepted, together
-with the exact marker tags `no-chara-tag` and `no-work-tag`.
-Favorites are stored uniquely in sorted order. Repeating `add` or `remove` is
-safe. Removing a favorite only removes it from future synchronization; it does
-not delete or modify its existing Komga Readlist or local ownership record.
+See [command reference](docs/commands.md) for syntax, plans, writes and recovery.
+Exact favorites are chara:, character: or work: with a nonempty value without
+whitespace or control characters, or the literal no-chara-tag and no-work-tag.
+Removal also clears the favorite's exclusion rule and invalidates its Portal
+projection where applicable. It preserves ownership and the existing Readlist.
 
 Before adding a new favorite, `ktrs add` retrieves all Komga Book tags through
-`GET /api/v2/tags?include=BOOK`, requires an exact case-sensitive match, and
+`GET /api/v2/tags?include=BOOK&unpaged=true`, requires an exact case-sensitive match, and
 only then atomically updates the configuration. A missing tag, API failure, or
 incomplete tag response leaves the configuration unchanged. Close matches may
 be displayed as suggestions but are never selected automatically. Adding an
@@ -232,35 +193,13 @@ already registered tag remains an offline, idempotent operation.
 
 `sync --tag` only accepts a currently registered favorite.
 
-Example output:
-
-```text
-tag: character:suzuki_hana
-  readlist_id: 01ABCDEF
-  books: 12
-  added: 2
-  removed: 1
-  result: updated
-```
-
-Results are `created`, `updated`, `unchanged`, or `failed`. Dry-run planned
-actions retain the corresponding result and add `(dry-run)`.
-
-Expected command or safety failures return exit status 2. Success returns 0.
+See [sync results](docs/commands.md#sync) and [empty-list handling](docs/commands.md#empty).
+A successful exit can include an exclusion warning. Check results per tag.
 
 ## Add a tag to Books in selected Libraries
 
-Use the existing operator `ktrs` command. Library names and Book tags are
-matched exactly, including case. Repeat `--library` to include multiple
-Libraries. Specify either `--filter-tag` or `--all` explicitly. `--all` selects
-all non-deleted Books in the named Libraries. Without `--apply`, the command
-shows the plan with counts by Library and leaves Book metadata alone.
-
-```bash
-ktrs mark-tag reviewed --library '10_TSM2330' --filter-tag no-chara-tag --dry-run
-ktrs mark-tag reviewed --library '10_TSM2330' --filter-tag no-chara-tag --apply
-ktrs mark-tag reviewed --library '10_AIJOE' --library '10_Machina AI' --filter-tag no-chara-tag --dry-run
-```
+[Plan and apply Book tags](docs/commands.md#mark). This operation uses exact
+Library names supplied on the command line, independently of sync scope.
 
 Passing `--apply` confirms that other writers are excluded. Arrange an
 exclusive write window for the selected
@@ -275,12 +214,11 @@ excluded, use dry-run only. KTRS does not stop services or block outside writers
 Apply validates the entire search before writing. It skips Books that already
 have the tag, rechecks target identity and metadata before an update, sends
 only the Book tag array, then verifies the complete tag set and the other Book
-metadata. An unexpected response or conflict stops the run at that Book. Run
-`ktrs sync` separately to update Reading Lists.
+metadata. An unexpected response or conflict stops the run at that Book. Review a separate [sync plan](docs/commands.md#sync) to update Reading Lists.
 
 ### Audit, retry and rollback
 
-Apply writes a private JSON Lines audit under `mark-tag-audit` next to the
+When changes are planned, apply writes a private JSON Lines audit under `mark-tag-audit` next to the
 configured state file, and prints its path. Each change records its Book ID,
 Library ID, prior tags and expected tags before the PATCH. The log records the
 observed tags and a `verified` entry after successful verification. The
@@ -309,19 +247,13 @@ The state includes:
 
 - schema version
 - tag-to-Readlist ownership records
-- `creation_pending` or `managed` status
+- creation_pending, managed or deletion_pending status, retired tags and the discovery snapshot when enabled
 - last synchronization time
 - each tag's last result and Book count
 
 ## Tests
 
-The test suite uses only temporary directories and mock Komga clients or HTTP
-transports. It never connects to a real Komga instance.
-
-```bash
-cd /home/ai/projects/komga-tag-readlist-sync
-PYTHONPATH=src python3 -m unittest discover -s tests -v
-```
+Run [isolated tests](docs/commands.md#tests) from the intended checkout.
 
 Coverage includes:
 
@@ -341,36 +273,16 @@ Coverage includes:
 
 ## Daily systemd synchronization
 
-The supplied timer runs once daily at 16:00 Asia/Tokyo. It is persistent, has
-no restart policy, and runs independently from MI and KAT. KTRS's own
-nonblocking lock remains the concurrency boundary.
+The daily timer (16:00 Asia/Tokyo, persistent) and enabled MI integration
+share the normal oneshot unit. KTRS can also run without MI.
+See [execution evidence](docs/commands.md#automatic), [scope and preflights](docs/commands.md#scope)
+and [activation and rollback](docs/discovery.md#activation-and-recovery).
 
-```bash
-sudo install -m 0644 deploy/systemd/ktrs-sync.service /etc/systemd/system/
-sudo install -m 0644 deploy/systemd/ktrs-sync.timer /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now ktrs-sync.timer
-systemctl list-timers ktrs-sync.timer
-journalctl -u ktrs-sync.service
-```
 
-## Production rollout gates
+## First deployment
 
-Before any production write:
-
-1. Install with a dedicated KTRS API key and private local paths.
-2. Run the complete mock test suite.
-3. Perform a real-Komga GET/read-only-search connection check.
-4. Run `ktrs sync --dry-run` and review the exact Book count and collision
-   checks.
-5. Obtain explicit approval for one tag Canary.
-6. Run the same one-tag sync twice; the second run must be `unchanged` with no
-   PATCH.
-7. Confirm in the Komga UI that the Readlist spans the expected series and
-   libraries.
-
-No production Canary is part of Phase 2.
-
-### Library scope
-
-Set `komga.library_ids` to a nonempty list of Library IDs to restrict exact-tag Book searches. KTRS checks the Library ID in every result. Leaving the setting out keeps the existing unscoped behavior. Before tightening the scope on managed readlists, run `sync --dry-run` and review the membership changes.
+Keep production credentials private. Verify the release and run the isolated
+tests first. Check read-only API access, preview scope, ownership, collisions
+and ordered membership. For a new installation, obtain approval for a
+single-tag canary, verify its membership in Komga, then check idempotence
+with another preview before enabling automatic callers. Stop on discrepancies.
