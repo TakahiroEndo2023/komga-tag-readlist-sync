@@ -18,6 +18,7 @@ from .config import (
 from .errors import KtrsError
 from .komga import KomgaClient
 from .locking import ProcessLock
+from .portal import publish
 from .mark_tag import mark_tag, validate_mark_values
 from .state import StateStore
 from .sync import SyncEngine
@@ -98,6 +99,7 @@ def _status(config) -> None:
     print(f"registered_tags: {len(config.favorite_tags)}")
     print(f"managed_readlists: {sum(1 for item in managed.values() if item['status'] == 'managed')}")
     print(f"pending_creations: {sum(1 for item in managed.values() if item['status'] == 'creation_pending')}")
+    print(f"pending_deletions: {sum(1 for item in managed.values() if item['status'] == 'deletion_pending')}")
     print(f"last_sync_at: {state['last_sync_at'] or '-'}")
     for tag in config.favorite_tags:
         previous = state["sync_results"].get(tag)
@@ -142,7 +144,8 @@ def main(argv: list[str] | None = None) -> int:
             _list_exclusions(config, args.favorite)
             return 0
         lock_path = config.lock_path
-        with ProcessLock(lock_path):
+        preview = args.command == "sync" and args.dry_run
+        with (ProcessLock(lock_path, readonly=True) if preview else ProcessLock(lock_path)):
             config = load_config(args.config)
             if config.lock_path != lock_path:
                 raise KtrsError("config lock path changed while acquiring the lock")
@@ -159,6 +162,7 @@ def main(argv: list[str] | None = None) -> int:
                     config, args.favorite, args.exclusion_action, args.exclude_tag, args.library_id,
                 )
                 if updated != config:
+                    publish(config.state_path, args.favorite)
                     save_config(args.config, updated)
                 print(f"{'updated' if updated != config else 'unchanged'}: {args.favorite}")
                 return 0
@@ -178,6 +182,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.command == "remove":
                 updated, changed = with_removed_tag(config, args.tag)
                 if changed:
+                    publish(config.state_path, validate_tag(args.tag))
                     save_config(args.config, updated)
                 print(f"{'removed' if changed else 'unchanged'}: {validate_tag(args.tag)}")
                 return 0
@@ -194,6 +199,9 @@ def main(argv: list[str] | None = None) -> int:
             tags = [tag] if tag else list(config.favorite_tags)
             if not tags:
                 raise KtrsError("no favorite tags are registered")
+            if not preview:
+                for target in tags:
+                    publish(config.state_path, target)
             store = StateStore(config.state_path)
             state = store.load()
             client = KomgaClient(
@@ -204,6 +212,9 @@ def main(argv: list[str] | None = None) -> int:
                 library_ids=config.library_ids,
             )
             results, failed = SyncEngine(client, store, dry_run=args.dry_run, exclude_tags=config.exclude_tags).run(state, tags)
+            if not preview:
+                for result in results:
+                    publish(config.state_path, result.tag, result)
             _print_results(results)
             return 2 if failed else 0
     except KeyboardInterrupt:

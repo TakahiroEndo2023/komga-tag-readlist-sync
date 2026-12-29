@@ -19,3 +19,6 @@ class SyncResult:
     result: str
     detail: str = ""
     dry_run: bool = False
+
+
+LIFECYCLE_TAGS = frozenset({"no-chara-tag", "no-work-tag"})

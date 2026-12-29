@@ -6,7 +6,7 @@ from typing import Any
 
 from .errors import ApiNotFoundError, KtrsError, SafetyError
 from .komga import KomgaClient
-from .models import SyncResult, TagExclusion
+from .models import LIFECYCLE_TAGS, SyncResult, TagExclusion
 from .ownership import (
     OWNERSHIP_MODE,
     format_summary,
@@ -81,6 +81,51 @@ class SyncEngine:
                           "WARNING: all matching Books excluded; any existing membership retained",
                           dry_run=self.dry_run)
 
+    def _confirm_absent(self, record: dict[str, Any]) -> None:
+        if any(item["id"] == record["readlist_id"] or item["name"] == record["name"]
+               for item in self.client.list_readlists()):
+            raise SafetyError("deletion unconfirmed or conflicting name")
+
+    def _retire(self, state: dict[str, Any], tag: str) -> None:
+        del state["managed_readlists"][tag]
+        state.setdefault("retired_tags", []).append(tag)
+        self.store.save(state)
+
+    def _delete_empty(
+        self, state: dict[str, Any], tag: str, record: dict[str, Any],
+        current: dict[str, Any], exclusion: TagExclusion | None,
+    ) -> SyncResult:
+        rid = record["readlist_id"]
+        if not exclusion or record["name"] != readlist_name(tag) or record["tag"] != tag:
+            raise SafetyError("invalid lifecycle target")
+        if any(other != tag and row.get("readlist_id") == rid
+               for other, row in state["managed_readlists"].items()):
+            raise SafetyError("readlist ID shared by multiple records")
+        matches = [item["id"] for item in self.client.list_readlists()
+                   if item["name"] == record["name"]]
+        if matches != [rid]:
+            raise SafetyError("ambiguous readlist name or missing ID before deletion")
+        if self.client.search_book_ids_by_exact_tag(tag, exclusion=exclusion):
+            raise SafetyError("search changed before deletion")
+        live = self.client.get_readlist(rid)
+        self._assert_owned(live, record)
+        if live != current or live["id"] != rid:
+            raise SafetyError("readlist changed before deletion")
+        count = len(live["bookIds"])
+        if self.dry_run:
+            return SyncResult(tag, rid, 0, 0, count, "would_delete", "planned deletion", True)
+        record["status"] = "deletion_pending"
+        self.store.save(state)
+        self.client.delete_readlist(rid)
+        try:
+            self.client.get_readlist(rid)
+        except ApiNotFoundError:
+            self._confirm_absent(record)
+        else:
+            raise SafetyError("deleted readlist still present")
+        self._retire(state, tag)
+        return SyncResult(tag, None, 0, 0, count, "deleted")
+
     def sync_tag(self, state: dict[str, Any], tag: str) -> SyncResult:
         records = state["managed_readlists"]
         record = records.get(tag)
@@ -92,15 +137,36 @@ class SyncEngine:
         else:
             # The client rejects an empty inclusion search before applying exclusions.
             desired = self.client.search_book_ids_by_exact_tag(tag, exclusion=exclusion)
+        retired = tag in state.get("retired_tags", [])
+        if record and record["status"] == "deletion_pending":
+            verify_local_proof(record)
+            if tag not in LIFECYCLE_TAGS or record["name"] != readlist_name(tag):
+                raise SafetyError("invalid pending deletion identity")
+            try:
+                pending = self.client.get_readlist(record["readlist_id"])
+            except ApiNotFoundError:
+                self._confirm_absent(record)
+                if not self.dry_run:
+                    self._retire(state, tag)
+                record = None
+                retired = True
+            else:
+                self._assert_owned(pending, record)
+                if desired and not self.dry_run:
+                    record["status"] = "managed"
+                    self.store.save(state)
         if record is None:
             name = readlist_name(tag)
             collisions = [item for item in self.client.list_readlists() if item["name"] == name]
             if collisions:
                 raise SafetyError("an unmanaged or conflicting readlist already has the KTRS name")
             if not desired:
+                if tag in LIFECYCLE_TAGS:
+                    return SyncResult(tag, None, 0, 0, 0, "empty", dry_run=self.dry_run)
                 return self._excluded_result(tag, None)
             if self.dry_run:
-                return SyncResult(tag, None, len(desired), len(desired), 0, "created", "planned; no mutation sent", True)
+                action = "would_recreate" if retired else "created"
+                return SyncResult(tag, None, len(desired), len(desired), 0, action, "planned; no mutation sent", True)
             token = secrets.token_urlsafe(24)
             changed_at = self.clock()
             record = {
@@ -111,6 +177,8 @@ class SyncEngine:
                 "ownership_token": token,
                 "readlist_id": None,
             }
+            if retired:
+                state["retired_tags"].remove(tag)
             records[tag] = record
             self.store.save(state)
             created = self.client.create_readlist(name=name, summary=record["summary"], book_ids=desired)
@@ -126,7 +194,7 @@ class SyncEngine:
                 raise SafetyError("Komga creation timestamp minute does not match the managed summary")
             record["status"] = "managed"
             self.store.save(state)
-            return SyncResult(tag, created["id"], len(desired), len(desired), 0, "created")
+            return SyncResult(tag, created["id"], len(desired), len(desired), 0, "recreated" if retired else "created")
 
         if record["status"] == "creation_pending":
             if not desired:
@@ -159,6 +227,8 @@ class SyncEngine:
             raise SafetyError("managed readlist was deleted in Komga; automatic recreation is forbidden") from exc
         self._assert_owned(current, record)
         if not desired:
+            if tag in LIFECYCLE_TAGS:
+                return self._delete_empty(state, tag, record, current, exclusion)
             return self._excluded_result(tag, readlist_id)
         current_ids = current["bookIds"]
         if current_ids == desired:

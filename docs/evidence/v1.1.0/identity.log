@@ -1,0 +1,16 @@
+3.14.4 x86_64 78.1.1
+ktrs/__init__.py changed
+ktrs/__main__.py identical
+ktrs/atomic.py identical
+ktrs/cli.py identical
+ktrs/config.py identical
+ktrs/errors.py identical
+ktrs/komga.py identical
+ktrs/locking.py identical
+ktrs/mark_tag.py identical
+ktrs/models.py identical
+ktrs/ownership.py identical
+ktrs/portal.py changed
+ktrs/state.py identical
+ktrs/sync.py identical
+runtime dependencies: none; independent clean builds identical

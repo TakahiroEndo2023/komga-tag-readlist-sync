@@ -8,12 +8,20 @@ from .errors import LockBusyError, StateError
 
 
 class ProcessLock:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, *, readonly: bool = False):
+        self.readonly = readonly
         self.path = path.expanduser()
         self._fd: int | None = None
 
     def __enter__(self) -> "ProcessLock":
         try:
+            if self.readonly:
+                try:
+                    self._fd = os.open(self.path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+                except FileNotFoundError:
+                    return self  # advisory preview before the first real sync
+                fcntl.flock(self._fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                return self
             self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             if self.path.is_symlink():
                 raise StateError(f"refusing symlink lock path: {self.path}")

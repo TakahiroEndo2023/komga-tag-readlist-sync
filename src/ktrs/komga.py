@@ -328,6 +328,11 @@ class KomgaClient:
     def get_readlist(self, readlist_id: str) -> dict[str, Any]:
         return self.validate_readlist(self._request("GET", f"/api/v1/readlists/{readlist_id}"), expected_id=readlist_id)
 
+    def delete_readlist(self, readlist_id: str) -> None:
+        if not _valid_entity_id(readlist_id):
+            raise SafetyError("invalid deletion ID")
+        self._request("DELETE", f"/api/v1/readlists/{readlist_id}", expected=(204,))
+
     def create_readlist(self, *, name: str, summary: str, book_ids: list[str]) -> dict[str, Any]:
         if not book_ids:
             raise ValueError("Komga requires at least one Book ID when creating a readlist")

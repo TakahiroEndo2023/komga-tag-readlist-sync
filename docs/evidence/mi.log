@@ -1,0 +1,11 @@
+test_failed_or_invalid_completion_evidence_is_not_success (test_ktrs_client.KtrsSyncClientTests.test_failed_or_invalid_completion_evidence_is_not_success) ... ok
+test_joined_older_invocation_is_not_success (test_ktrs_client.KtrsSyncClientTests.test_joined_older_invocation_is_not_success) ... ok
+test_nonzero_exit_is_failure_without_retry (test_ktrs_client.KtrsSyncClientTests.test_nonzero_exit_is_failure_without_retry) ... ok
+test_rejects_relative_paths_and_invalid_timeout (test_ktrs_client.KtrsSyncClientTests.test_rejects_relative_paths_and_invalid_timeout) ... ok
+test_timeout_is_unknown_failure_without_retry (test_ktrs_client.KtrsSyncClientTests.test_timeout_is_unknown_failure_without_retry) ... ok
+test_uses_fixed_systemd_unit_and_timeout (test_ktrs_client.KtrsSyncClientTests.test_uses_fixed_systemd_unit_and_timeout) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.001s
+
+OK

@@ -9,3 +9,4 @@ dist/
 config.toml
 state.json
 *.lock
+/lab/

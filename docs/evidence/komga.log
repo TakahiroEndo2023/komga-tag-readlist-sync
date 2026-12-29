@@ -1,0 +1,17 @@
+Version: 1.30.3
+() 0 ['result: created', 'result: created', 'result: created']
+('--tag', 'no-chara-tag') 2 ['result: failed']
+('--dry-run',) 0 ['result: would_delete (dry-run)', 'result: would_delete (dry-run)', 'result: unchanged (dry-run)']
+() 2 ['result: failed']
+() 0 ['result: empty', 'result: deleted', 'result: unchanged']
+() 0 ['result: empty', 'result: empty', 'result: unchanged']
+('--dry-run',) 0 ['result: would_recreate (dry-run)', 'result: would_recreate (dry-run)', 'result: unchanged (dry-run)']
+() 0 ['result: recreated', 'result: recreated', 'result: unchanged']
+() 0 ['result: unchanged', 'result: unchanged', 'result: unchanged']
+('--tag', 'no-chara-tag') 2 ['result: failed']
+('--tag', 'no-chara-tag') 2 ['result: failed']
+PASS: full Book DTOs + CBZ hashes unchanged, work:control unchanged, ownership, response loss, external deletion
+('--tag', 'no-work-tag') 0 ['result: deleted']
+('--tag', 'no-work-tag') 2 ['result: failed']
+('--tag', 'no-work-tag') 2 ['result: failed']
+PASS: lost create response blocked duplicate POST
